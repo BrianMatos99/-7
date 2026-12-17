@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeftRight, Eye, Glasses, Ruler, SlidersHorizontal, ArrowRight } from 'lucide-react';
+import { Optical3DEmpiricalCanvas } from './Optical3DEmpiricalCanvas';
 
 interface Props {
   onStartOrder: () => void;
@@ -86,6 +87,8 @@ export const OpticalShowcaseView: React.FC<Props> = ({ onStartOrder }) => {
   const [splitPos, setSplitPos] = useState(55);
   const [visionMode, setVisionMode] = useState<VisionErrorKey>('miopia');
   const [diopterLevel, setDiopterLevel] = useState(2);
+  const [lensDiopter, setLensDiopter] = useState(-4.0);
+  const [lensIndex, setLensIndex] = useState<number>(1.67);
   const [imgFailed, setImgFailed] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const draggingSplitRef = useRef(false);
@@ -104,6 +107,15 @@ export const OpticalShowcaseView: React.FC<Props> = ({ onStartOrder }) => {
   const [ponte, setPonte] = useState(18);
 
   const selectedTreatment = TREATMENTS[treatment];
+
+  const empiricalRayDiopter =
+    visionMode === 'normal'
+      ? 0
+      : visionMode === 'presbiopia'
+        ? diopterLevel
+        : visionMode === 'astigmatismo'
+          ? -diopterLevel * 0.75
+          : -diopterLevel;
 
   const getBlurStyle = (): React.CSSProperties => {
     if (visionMode === 'normal') return {};
@@ -172,7 +184,11 @@ export const OpticalShowcaseView: React.FC<Props> = ({ onStartOrder }) => {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setTreatment(key)}
+                  onClick={() => {
+                    setTreatment(key);
+                    if (key === 'alto_indice') setLensIndex(1.67);
+                    else if (key === 'comum') setLensIndex(1.5);
+                  }}
                   className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#F5C451]/12 border-[#F5C451]/55 text-white'
@@ -315,6 +331,62 @@ export const OpticalShowcaseView: React.FC<Props> = ({ onStartOrder }) => {
                 </div>
               </div>
             )}
+
+            <div className="pt-2 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-white">
+                    Bancada Óptica Empírica 3D (Bloco 1.50 vs {lensIndex.toFixed(2)})
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Espessura calculada por sagitta real em função do grau e do índice de refração
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-400">Grau:</span>
+                    <input
+                      type="range"
+                      min={-8}
+                      max={6}
+                      step={0.5}
+                      value={lensDiopter}
+                      onChange={(e) => setLensDiopter(Number(e.target.value))}
+                      className="w-24 accent-[#F5C451]"
+                      aria-label="Dioptria empírica 3D"
+                    />
+                    <span className="font-mono font-semibold text-[#F5C451] tabular-nums w-14 text-right">
+                      {lensDiopter > 0 ? `+${lensDiopter.toFixed(2)}` : lensDiopter.toFixed(2)} D
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1 bg-[#050506] border border-[#D4AF37]/20 rounded-lg p-0.5">
+                    {[1.5, 1.56, 1.6, 1.67, 1.74].map((idxVal) => (
+                      <button
+                        key={idxVal}
+                        type="button"
+                        onClick={() => setLensIndex(idxVal)}
+                        className={`px-2 py-1 text-[11px] font-mono tabular-nums rounded cursor-pointer ${
+                          lensIndex === idxVal
+                            ? 'bg-[#F5C451]/18 text-[#FFF1A8] font-semibold'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {idxVal.toFixed(2)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <Optical3DEmpiricalCanvas
+                mode="lens_physics"
+                treatment={treatment}
+                diopter={lensDiopter}
+                refractiveIndex={lensIndex}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -407,6 +479,27 @@ export const OpticalShowcaseView: React.FC<Props> = ({ onStartOrder }) => {
                 Lançar Receita e Pedido
               </button>
             </div>
+          </div>
+
+          <div className="pt-1 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-white">
+                Trajetória Óptica 3D &amp; Convergência Retiniana
+              </p>
+              <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                {VISION_SIMULATIONS[visionMode].label} ·{' '}
+                {empiricalRayDiopter > 0
+                  ? `+${empiricalRayDiopter.toFixed(2)}`
+                  : empiricalRayDiopter.toFixed(2)}{' '}
+                D
+              </span>
+            </div>
+            <Optical3DEmpiricalCanvas
+              mode="refraction_ray"
+              treatment={treatment}
+              diopter={empiricalRayDiopter}
+              refractiveIndex={lensIndex}
+            />
           </div>
         </div>
       )}
@@ -535,6 +628,19 @@ export const OpticalShowcaseView: React.FC<Props> = ({ onStartOrder }) => {
                 OE {dnpOe} mm · Alt {alturaCentro} mm
               </text>
             </svg>
+
+            <div className="pt-2 space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-white">
+                Metrologia 3D da Armação e Eixo Pupilar
+              </p>
+              <Optical3DEmpiricalCanvas
+                mode="frame_metrology"
+                dnpOd={dnpOd}
+                dnpOe={dnpOe}
+                alturaCentro={alturaCentro}
+                ponte={ponte}
+              />
+            </div>
           </div>
         </div>
       )}

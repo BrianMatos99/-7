@@ -4,25 +4,34 @@ import {
   ArrowRight,
   Cake,
   ClipboardList,
+  MessageCircle,
   PackageOpen,
   Plus,
+  Sparkles,
 } from 'lucide-react';
 import {
   Customer,
   Installment,
   OS_STATUS_LABELS,
+  PAYMENT_LABELS,
+  PaymentMethod,
   Prescription,
   Product,
   Sale,
   SalesGoal,
   ServiceOrder,
   ServiceOrderStatus,
+  Shop,
+  buildWhatsAppHref,
   formatBRL,
   getAvailableProductQty,
+  getBirthdayStatus,
   todayISO,
 } from '../types/optical';
+import { Empirical3DChart, type Empirical3DBarDatum } from './Empirical3DChart';
 
 interface Props {
+  shop?: Shop;
   orders: ServiceOrder[];
   products: Product[];
   sales: Sale[];
@@ -50,6 +59,7 @@ interface Props {
       | 'demonstrador'
   ) => void;
   onOpenNewOS: () => void;
+  onAskGemini?: (prompt: string) => void;
 }
 
 function getSaleDate(sale: Sale): Date | null {
@@ -82,6 +92,7 @@ function getOrderStatusStyle(status: ServiceOrderStatus): string {
 }
 
 export const DashboardView: React.FC<Props> = ({
+  shop,
   orders,
   products,
   sales,
@@ -92,6 +103,7 @@ export const DashboardView: React.FC<Props> = ({
   activeStoreId,
   onNavigate,
   onOpenNewOS,
+  onAskGemini,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -144,10 +156,20 @@ export const DashboardView: React.FC<Props> = ({
     (o) => o.status !== 'orcamento' && Boolean(o.dueDate) && o.dueDate! < today
   );
 
-  const birthdayCount = useMemo(
-    () => scopedCustomers.filter((c) => c.birthDate?.slice(5, 7) === currentMonthNum).length,
-    [scopedCustomers, currentMonthNum]
-  );
+  const birthdayReminders = useMemo(() => {
+    const withStatus = scopedCustomers
+      .map((c) => ({ customer: c, status: getBirthdayStatus(c.birthDate, today) }))
+      .filter((item) => item.status.isValid);
+    const todayList = withStatus.filter((i) => i.status.isToday);
+    const upcomingList = withStatus
+      .filter((i) => i.status.isUpcoming7Days)
+      .sort((a, b) => a.status.daysUntil - b.status.daysUntil);
+    const monthList = withStatus.filter((i) => i.status.isThisMonth);
+    return { todayList, upcomingList, monthList };
+  }, [scopedCustomers, today]);
+
+  const birthdayTodayCount = birthdayReminders.todayList.length;
+  const birthdayCount = birthdayReminders.monthList.length;
 
   const renewalCount = useMemo(() => {
     const expiredCustomerIds = new Set<string>();
@@ -285,6 +307,29 @@ export const DashboardView: React.FC<Props> = ({
   const activePointIdx = hoveredIdx !== null ? hoveredIdx : peakIdx;
   const activePoint = chartPoints[activePointIdx];
 
+  const payment3DBars: Empirical3DBarDatum[] = useMemo(() => {
+    const methods: PaymentMethod[] = ['pix', 'credito', 'debito', 'dinheiro', 'crediario'];
+    return methods.map((method) => {
+      const matching = scopedSales.filter((s) => s.paymentMethod === method);
+      const sum = matching.reduce((acc, s) => acc + s.totalAmount, 0);
+      return {
+        id: method,
+        label:
+          method === 'credito'
+            ? 'Crédito'
+            : method === 'debito'
+              ? 'Débito'
+              : method === 'crediario'
+                ? 'Carnê'
+                : PAYMENT_LABELS[method],
+        value: sum,
+        formattedValue: formatBRL(sum),
+        sublabel: `${matching.length} venda(s)`,
+        accent: method === 'pix' ? 'emerald' : method === 'crediario' ? 'slate' : 'gold',
+      };
+    });
+  }, [scopedSales]);
+
   return (
     <div className="space-y-5 ideal-pop">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -311,11 +356,11 @@ export const DashboardView: React.FC<Props> = ({
       </div>
 
       {/* Linha 1: Indicadores Executivos em Tempo Real */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 empirical-3d-stage">
         <button
           type="button"
           onClick={() => onNavigate('pdv')}
-          className="text-left tech-surface tech-reticle gold-rim border rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface tech-reticle gold-rim empirical-3d-plate border rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Faturamento Mês / Hoje
@@ -332,7 +377,7 @@ export const DashboardView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('os')}
-          className="text-left tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface empirical-3d-plate border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Conversão Orçamento → OS
@@ -348,7 +393,7 @@ export const DashboardView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('os')}
-          className="text-left tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface empirical-3d-plate border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             OS Atrasadas no Lab
@@ -375,7 +420,7 @@ export const DashboardView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('clientes')}
-          className="text-left tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface empirical-3d-plate border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Retornos & Aniversariantes
@@ -386,11 +431,108 @@ export const DashboardView: React.FC<Props> = ({
           <p className="mt-1 text-xs text-slate-400 flex items-center gap-1.5 tabular-nums">
             <Cake className="w-3.5 h-3.5 text-[#F5C451] shrink-0" />
             <span>
-              {birthdayCount} aniversariantes · {renewalCount} receitas ≥ 12m
+              {birthdayTodayCount > 0 ? (
+                <strong className="text-[#FFF1A8]">{birthdayTodayCount} hoje · </strong>
+              ) : null}
+              {birthdayCount} no mês · {renewalCount} receitas ≥ 12m
             </span>
           </p>
         </button>
       </div>
+
+      {/* Lembretes de Aniversário */}
+      {(birthdayReminders.todayList.length > 0 || birthdayReminders.upcomingList.length > 0 || birthdayReminders.monthList.length > 0) && (
+        <div className="tech-surface gold-rim border rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cake className="w-4 h-4 text-[#F5C451]" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-white">
+                Lembretes de Aniversário
+              </h2>
+              <span className="text-xs text-slate-400 tabular-nums">
+                · {birthdayTodayCount} hoje · {birthdayReminders.upcomingList.length} próximos 7 dias · {birthdayCount} no mês
+              </span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              {onAskGemini && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const names = [...birthdayReminders.todayList, ...birthdayReminders.upcomingList]
+                      .slice(0, 5)
+                      .map((i) => `${i.customer.name} (${i.status.isToday ? 'hoje' : `em ${i.status.daysUntil}d`})`)
+                      .join(', ');
+                    onAskGemini(
+                      `Crie 3 mensagens curtas, elegantes e acolhedoras para enviar no WhatsApp aos clientes aniversariantes da ótica (${names || `${birthdayCount} clientes do mês`}), oferecendo revisão gratuita da armação e condição especial de aniversário.`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#FFF1A8] hover:underline cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#F5C451]" />
+                  <span>Gerar mensagens com Gemini</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('clientes')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#F5C451] hover:underline cursor-pointer"
+              >
+                <span>Ver todos</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {(birthdayReminders.todayList.length > 0 || birthdayReminders.upcomingList.length > 0
+              ? [...birthdayReminders.todayList, ...birthdayReminders.upcomingList]
+              : birthdayReminders.monthList
+            )
+              .slice(0, 4)
+              .map(({ customer, status }) => {
+                const firstName = customer.name.trim().split(' ')[0] || customer.name;
+                const shopName = shop?.name || 'nossa ótica';
+                const msg = (
+                  shop?.whatsappTemplateBirthday ||
+                  'Parabéns, {cliente}! A {otica} deseja um feliz aniversário com uma condição especial neste mês!'
+                )
+                  .replaceAll('{cliente}', firstName)
+                  .replaceAll('{otica}', shopName);
+                return (
+                  <div
+                    key={customer.id}
+                    className="p-3 rounded-lg bg-[#050506] border border-[#D4AF37]/20 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white truncate">{customer.name}</p>
+                      <p className="text-[11px] font-mono tabular-nums mt-0.5">
+                        <span className={status.isToday ? 'text-[#FFF1A8] font-bold' : 'text-[#F5C451]'}>
+                          {status.isToday
+                            ? `Hoje (${status.dayMonthLabel})`
+                            : status.isUpcoming7Days
+                              ? `Em ${status.daysUntil}d (${status.dayMonthLabel})`
+                              : `Dia ${status.dayMonthLabel}`}
+                        </span>
+                        {status.ageTurning ? (
+                          <span className="text-slate-400"> · {status.ageTurning}a</span>
+                        ) : null}
+                      </p>
+                    </div>
+                    <a
+                      href={buildWhatsAppHref(customer.phone, msg)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded-lg hover:bg-emerald-500/20 shrink-0 whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>Parabéns</span>
+                    </a>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
 
       {/* Funil Visual de Status das Ordens de Serviço */}
       <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-3">
@@ -647,6 +789,14 @@ export const DashboardView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {/* Linha 2B: Prisma Axonométrico 3D por Canal de Pagamento */}
+      <Empirical3DChart
+        title="Receita por Forma de Pagamento (Visão Axonométrica 3D)"
+        subtitle="Distribuição empírica das vendas ativas na unidade selecionada"
+        data={payment3DBars}
+        height={210}
+      />
 
       {/* Linha 3: Últimas Ordens de Serviço + Estoque Baixo */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">

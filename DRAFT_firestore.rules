@@ -85,7 +85,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'name', 'cnpj', 'phone', 'whatsappTemplateReady',
           'whatsappTemplateBirthday', 'whatsappTemplateRenewal',
-          'activeStoreId', 'seededDemo', 'createdAt', 'updatedAt'
+          'activeStoreId', 'managerLogin', 'managerPassSalt', 'managerPassHash',
+          'seededDemo', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isReqStr(data, 'name', 80)
@@ -95,6 +96,9 @@ service cloud.firestore {
         && isOptStr(data, 'whatsappTemplateBirthday', 400)
         && isOptStr(data, 'whatsappTemplateRenewal', 400)
         && isOptStr(data, 'activeStoreId', 128)
+        && isOptStr(data, 'managerLogin', 60)
+        && isOptStr(data, 'managerPassSalt', 64)
+        && isOptStr(data, 'managerPassHash', 128)
         && data.seededDemo is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -298,7 +302,7 @@ service cloud.firestore {
           'ownerId', 'sku', 'barcode', 'name', 'brand', 'modelRef',
           'color', 'frameSize', 'frameMaterial', 'lensOriginType',
           'category', 'storeId', 'costPrice', 'salePrice', 'stockQty',
-          'reservedQty', 'minStock', 'supplier', 'imageKey', 'createdAt', 'updatedAt'
+          'reservedQty', 'minStock', 'supplier', 'imageKey', 'imageUrl', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isReqStr(data, 'sku', 32)
@@ -319,6 +323,18 @@ service cloud.firestore {
         && data.minStock is number && data.minStock >= 0
         && isOptStr(data, 'supplier', 80)
         && isOptStr(data, 'imageKey', 40)
+        && isOptStr(data, 'imageUrl', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProductMedia(data) {
+      return data.keys().hasAll(['ownerId', 'productId', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'productId', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isReqStr(data, 'productId', 128)
+        && isReqStr(data, 'dataUrl', 90000)
+        && data.dataUrl.matches('^data:image/(webp|jpeg|png);base64,[a-zA-Z0-9+/=]+$')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -602,6 +618,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCommissionPayout(data) {
+      return data.keys().hasAll([
+          'ownerId', 'storeId', 'staffId', 'staffName', 'periodStart', 'periodEnd',
+          'basis', 'salesCount', 'salesTotal', 'commissionRate', 'commissionAmount',
+          'bonusAmount', 'deductionAmount', 'netAmount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'storeId', 'staffId', 'staffName', 'periodStart', 'periodEnd',
+          'basis', 'salesCount', 'salesTotal', 'commissionRate', 'commissionAmount',
+          'bonusAmount', 'deductionAmount', 'netAmount', 'status', 'paidDate', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isReqStr(data, 'storeId', 128)
+        && isReqStr(data, 'staffId', 128)
+        && isReqStr(data, 'staffName', 80)
+        && isReqStr(data, 'periodStart', 12)
+        && isReqStr(data, 'periodEnd', 12)
+        && data.basis in ['faturamento', 'margem']
+        && data.salesCount is number && data.salesCount >= 0
+        && data.salesTotal is number && data.salesTotal >= 0
+        && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100
+        && data.commissionAmount is number && data.commissionAmount >= 0
+        && data.bonusAmount is number && data.bonusAmount >= 0
+        && data.deductionAmount is number && data.deductionAmount >= 0
+        && data.netAmount is number && data.netAmount >= 0
+        && data.status in ['pendente', 'pago']
+        && isOptStr(data, 'paidDate', 12)
+        && isOptStr(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Collection Rules
     match /shops/{shopId} {
       allow get: if isVerifiedUser() && isValidId(shopId) && (existing().ownerId == request.auth.uid || isAdmin());
@@ -618,7 +667,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'cnpj', 'phone', 'whatsappTemplateReady',
               'whatsappTemplateBirthday', 'whatsappTemplateRenewal',
-              'activeStoreId', 'seededDemo', 'updatedAt'
+              'activeStoreId', 'managerLogin', 'managerPassSalt', 'managerPassHash',
+              'seededDemo', 'updatedAt'
             ])
           ))
         );
@@ -798,9 +848,27 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'reservedQty', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'sku', 'barcode', 'name', 'brand', 'modelRef', 'color', 'frameSize', 'frameMaterial', 'lensOriginType',
-                'category', 'storeId', 'costPrice', 'salePrice', 'stockQty', 'reservedQty', 'minStock', 'supplier', 'imageKey', 'updatedAt'
+                'category', 'storeId', 'costPrice', 'salePrice', 'stockQty', 'reservedQty', 'minStock', 'supplier', 'imageKey', 'imageUrl', 'updatedAt'
               ])
             ))
+          );
+        allow delete: if isValidId(shopId) && isValidId(productId) && (isShopOwner(shopId) || isAdmin());
+      }
+
+      match /productMedia/{productId} {
+        allow get: if isValidId(shopId) && isValidId(productId) && (isShopOwner(shopId) || isAdmin());
+        allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(shopId) && isValidId(productId) && isValidProductMedia(incoming())
+          && (isShopOwner(shopId) || isAdmin())
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(shopId) && isValidId(productId) && isValidProductMedia(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().productId == existing().productId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isShopOwner(shopId) && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'updatedAt']))
           );
         allow delete: if isValidId(shopId) && isValidId(productId) && (isShopOwner(shopId) || isAdmin());
       }
@@ -1030,6 +1098,27 @@ service cloud.firestore {
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if false;
         allow delete: if isValidId(shopId) && isValidId(logId) && isAdmin();
+      }
+
+      match /commissionPayouts/{payoutId} {
+        allow get: if isValidId(shopId) && isValidId(payoutId) && (isShopOwner(shopId) || isAdmin());
+        allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(shopId) && isValidId(payoutId) && isValidCommissionPayout(incoming())
+          && (isShopOwner(shopId) || isAdmin())
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(shopId) && isValidId(payoutId) && isValidCommissionPayout(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isShopOwner(shopId)
+              && existing().status != 'pago'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'paidDate', 'bonusAmount', 'deductionAmount', 'netAmount', 'notes', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(shopId) && isValidId(payoutId) && (isShopGerente(shopId) || isAdmin());
       }
     }
   }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -8,9 +8,12 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  AlertTriangle,
   BellRing,
   CalendarClock,
+  CheckCircle2,
   ClipboardList,
+  Clock,
   Eye,
   Film,
   LayoutDashboard,
@@ -22,7 +25,9 @@ import {
   ScanLine,
   Search,
   Settings,
+  ShieldCheck,
   ShoppingCart,
+  Sparkles,
   Users,
   Wallet,
   X,
@@ -53,14 +58,18 @@ import { PostSaleView } from './components/PostSaleView';
 import { MarketingView } from './components/MarketingView';
 import { ReportsView } from './components/ReportsView';
 import { OpticalShowcaseView } from './components/OpticalShowcaseView';
+import { ManagerPortalView } from './components/ManagerPortalView';
+import { GeminiAssistantDrawer } from './components/GeminiAssistantDrawer';
 import { IdealBrandMark } from './components/IdealBrandMark';
 import { SystemIntroVideo } from './components/SystemIntroVideo';
+import { useSyncQueueState } from './lib/syncQueue';
 import {
   Appointment,
   AuditActionType,
   AuditLogEntry,
   BillingRule,
   CashRegisterSession,
+  CommissionPayout,
   Customer,
   CustomerDocument,
   Installment,
@@ -68,6 +77,7 @@ import {
   PostSaleFollowup,
   Prescription,
   Product,
+  ProductMedia,
   Promotion,
   ROLE_LABELS,
   Sale,
@@ -103,6 +113,7 @@ type NavTab =
   | 'relatorios'
   | 'promocoes'
   | 'marketing'
+  | 'gerente'
   | 'config';
 
 interface NavItem {
@@ -146,6 +157,7 @@ const NAV_SECTIONS: NavSection[] = [
       { id: 'dashboard', label: 'Visão Geral', icon: LayoutDashboard },
       { id: 'financeiro', label: 'Financeiro e Carnê', icon: Wallet },
       { id: 'promocoes', label: 'Promoções e Marketing', icon: Percent },
+      { id: 'gerente', label: 'Área do Gerente', icon: ShieldCheck },
       { id: 'config', label: 'Lojas e Equipe', icon: Settings },
     ],
   },
@@ -175,6 +187,7 @@ function MainWorkspace() {
   const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [productMedia, setProductMedia] = useState<ProductMedia[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [installments, setInstallments] = useState<Installment[]>([]);
   const [billingRules, setBillingRules] = useState<BillingRule[]>([]);
@@ -185,11 +198,13 @@ function MainWorkspace() {
   const [postSales, setPostSales] = useState<PostSaleFollowup[]>([]);
   const [cashRegisters, setCashRegisters] = useState<CashRegisterSession[]>([]);
   const [payables, setPayables] = useState<PayableBill[]>([]);
+  const [commissionPayouts, setCommissionPayouts] = useState<CommissionPayout[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [activeStoreId, setActiveStoreId] = useState<string>('all');
   const [activeStaffId, setActiveStaffId] = useState<string>('');
+  const [managerUnlocked, setManagerUnlocked] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [showIntro, setShowIntro] = useState<boolean>(() => {
@@ -213,6 +228,9 @@ function MainWorkspace() {
   const [prefillPromo, setPrefillPromo] = useState<Promotion | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [syncError, setSyncError] = useState('');
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantPrompt, setAssistantPrompt] = useState<string | null>(null);
+  const syncState = useSyncQueueState();
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -227,6 +245,8 @@ function MainWorkspace() {
   useEffect(() => {
     if (!authReady || !uid) {
       setShop(null);
+      setProductMedia([]);
+      setManagerUnlocked(false);
       setShopLoading(false);
       return;
     }
@@ -305,6 +325,7 @@ function MainWorkspace() {
       subscribeCol<Prescription>('prescriptions', setPrescriptions, 'createdAt'),
       subscribeCol<ServiceOrder>('serviceOrders', setOrders, 'createdAt'),
       subscribeCol<Product>('products', setProducts, 'createdAt'),
+      subscribeCol<ProductMedia>('productMedia', setProductMedia),
       subscribeCol<Sale>('sales', setSales, 'createdAt'),
       subscribeCol<Installment>('installments', setInstallments),
       subscribeCol<BillingRule>('billingRules', setBillingRules),
@@ -315,6 +336,7 @@ function MainWorkspace() {
       subscribeCol<PostSaleFollowup>('postSales', setPostSales),
       subscribeCol<CashRegisterSession>('cashRegisters', setCashRegisters, 'createdAt'),
       subscribeCol<PayableBill>('payables', setPayables, 'createdAt'),
+      subscribeCol<CommissionPayout>('commissionPayouts', setCommissionPayouts, 'createdAt'),
       subscribeCol<AuditLogEntry>('auditLogs', setAuditLogs, 'createdAt'),
     ];
 
@@ -322,6 +344,17 @@ function MainWorkspace() {
       unsubs.forEach((u) => u());
     };
   }, [shopId, uid]);
+
+  const productMediaMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    productMedia.forEach((item) => {
+      const key = item.productId || item.id;
+      if (key && item.dataUrl) {
+        map[key] = item.dataUrl;
+      }
+    });
+    return map;
+  }, [productMedia]);
 
   useEffect(() => {
     if (staff.length > 0 && !activeStaffId) {
@@ -393,9 +426,15 @@ function MainWorkspace() {
   }
 
   const activeStaff = staff.find((s) => s.id === activeStaffId);
+  const openGeminiWithPrompt = (prompt?: string) => {
+    if (prompt) setAssistantPrompt(prompt);
+    setAssistantOpen(true);
+  };
   const currentHeaderTitle =
-    NAV_SECTIONS.flatMap((s) => s.items).find((i) => isNavItemActive(i.id, activeTab))?.label ||
-    'Visão Geral';
+    activeTab === 'gerente'
+      ? 'Área do Gerente & Governança'
+      : NAV_SECTIONS.flatMap((s) => s.items).find((i) => isNavItemActive(i.id, activeTab))?.label ||
+        'Visão Geral';
 
   const logAuditEvent = async (params: {
     action: AuditActionType;
@@ -649,6 +688,16 @@ function MainWorkspace() {
 
             <button
               type="button"
+              onClick={() => openGeminiWithPrompt()}
+              title="Abrir Assistente Gemini da Ótica"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#FFF0A5] bg-[#0B0A09] border border-[#D4AF37]/35 rounded-lg hover:bg-[#F5C451]/15 hover:border-[#F5C451]/70 cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#F5C451]" />
+              <span className="hidden sm:inline">Assistente IA</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setIntroExiting(false);
                 setManualReplayIntro(true);
@@ -659,6 +708,36 @@ function MainWorkspace() {
             >
               <Film className="w-3.5 h-3.5 text-[#F5C451]" />
               <span className="hidden 2xl:inline">Abertura</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('gerente')}
+              title="Status da sincronização e logs — Abrir Área do Gerente"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer tabular-nums transition-colors ${
+                syncState.overallStatus === 'error'
+                  ? 'bg-rose-500/12 border-rose-500/40 text-rose-200 hover:bg-rose-500/20'
+                  : syncState.overallStatus === 'pending'
+                  ? 'bg-amber-500/12 border-amber-500/40 text-amber-200 hover:bg-amber-500/20'
+                  : 'bg-[#0B0A09] border-[#D4AF37]/22 text-emerald-300 hover:bg-[#F5C451]/10 hover:border-[#F5C451]/55'
+              }`}
+            >
+              {syncState.overallStatus === 'error' ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span className="hidden sm:inline">{syncState.queue.length} Erro(s)</span>
+                </>
+              ) : syncState.overallStatus === 'pending' ? (
+                <>
+                  <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="hidden sm:inline">{syncState.queue.length} Pendente(s)</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="hidden 2xl:inline">Sincronizado</span>
+                </>
+              )}
             </button>
 
             {stores.length > 1 ? (
@@ -767,6 +846,7 @@ function MainWorkspace() {
 
               {activeTab === 'dashboard' && (
                 <DashboardView
+                  shop={shop}
                   orders={orders}
                   products={products}
                   sales={sales}
@@ -777,6 +857,7 @@ function MainWorkspace() {
                   activeStoreId={activeStoreId}
                   onNavigate={(tab) => setActiveTab(tab)}
                   onOpenNewOS={() => setActiveTab('lancar_os')}
+                  onAskGemini={openGeminiWithPrompt}
                 />
               )}
 
@@ -860,10 +941,14 @@ function MainWorkspace() {
               shop={shop}
               stores={stores}
               products={products}
+              productMediaMap={productMediaMap}
               orders={orders}
               sales={sales}
               activeStaff={activeStaff}
               activeStoreId={activeStoreId}
+              managerUnlocked={managerUnlocked}
+              onUnlockManager={() => setManagerUnlocked(true)}
+              onLockManager={() => setManagerUnlocked(false)}
               onLogAudit={logAuditEvent}
             />
           )}
@@ -983,6 +1068,7 @@ function MainWorkspace() {
               prescriptions={prescriptions}
               customerDocuments={customerDocuments}
               products={products}
+              productMediaMap={productMediaMap}
               orders={orders}
               sales={sales}
               installments={installments}
@@ -1020,7 +1106,38 @@ function MainWorkspace() {
           )}
 
           {activeTab === 'config' && (
-            <SettingsView uid={user.uid} shop={shop} stores={stores} staff={staff} />
+            <SettingsView
+              uid={user.uid}
+              shop={shop}
+              stores={stores}
+              staff={staff}
+              onOpenManagerPortal={() => setActiveTab('gerente')}
+            />
+          )}
+
+          {activeTab === 'gerente' && (
+            <ManagerPortalView
+              uid={user.uid}
+              shop={shop}
+              stores={stores}
+              staff={staff}
+              activeStaff={activeStaff}
+              customers={customers}
+              products={products}
+              orders={orders}
+              sales={sales}
+              installments={installments}
+              payables={payables}
+              cashRegisters={cashRegisters}
+              commissionPayouts={commissionPayouts}
+              auditLogs={auditLogs}
+              activeStoreId={activeStoreId}
+              managerUnlocked={managerUnlocked}
+              onUnlockManager={() => setManagerUnlocked(true)}
+              onLockManager={() => setManagerUnlocked(false)}
+              onNavigateToSettings={() => setActiveTab('config')}
+              onAskGemini={openGeminiWithPrompt}
+            />
           )}
         </main>
 
@@ -1186,6 +1303,24 @@ function MainWorkspace() {
             );
           })}
         </nav>
+
+        <GeminiAssistantDrawer
+          open={assistantOpen}
+          onClose={() => setAssistantOpen(false)}
+          initialPrompt={assistantPrompt}
+          onConsumeInitialPrompt={() => setAssistantPrompt(null)}
+          shop={shop}
+          stores={stores}
+          activeStoreId={activeStoreId}
+          activeStaff={activeStaff}
+          staff={staff}
+          customers={customers}
+          products={products}
+          orders={orders}
+          sales={sales}
+          installments={installments}
+          commissionPayouts={commissionPayouts}
+        />
       </div>
     </div>
   );

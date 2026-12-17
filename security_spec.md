@@ -2,11 +2,11 @@
 
 ## 1. Data Invariants
 1. Every top-level `/shops/{shopId}` document belongs strictly to a single verified `ownerId` matching `request.auth.uid`.
-2. Every subcollection document (`stores`, `staff`, `customers`, `customerDocuments`, `prescriptions`, `serviceOrders`, `products`, `sales`, `installments`, `billingRules`, `promotions`, `appointments`, `salesGoals`, `staffGoals`, `postSales`) enforces the Master Gate against `/shops/{shopId}` (`get()` confirms `ownerId == request.auth.uid`) and carries an immutable `ownerId` matching `request.auth.uid`.
+2. Every subcollection document (`stores`, `staff`, `customers`, `customerDocuments`, `prescriptions`, `serviceOrders`, `products`, `sales`, `installments`, `billingRules`, `promotions`, `appointments`, `salesGoals`, `staffGoals`, `postSales`, `cashRegisters`, `payables`, `auditLogs`, `commissionPayouts`) enforces the Master Gate against `/shops/{shopId}` (`get()` confirms `ownerId == request.auth.uid`) and carries an immutable `ownerId` matching `request.auth.uid`.
 3. Every `allow list` rule evaluates `resource.data.ownerId == request.auth.uid` so queries never rely on client filtering.
 4. Every string field is bounded by explicit `.size()` limits; document IDs must match `^[a-zA-Z0-9_\-]+$` and length `<= 128`.
 5. `createdAt` and `updatedAt` are strictly enforced against `request.time`; `createdAt` and `ownerId` are immutable on update.
-6. Terminal states (`serviceOrders.status` in `['entregue', 'cancelado']`, `sales.status == 'cancelado'`, `installments.status == 'pago'`) cannot be mutated by standard users once reached (admin override only).
+6. Terminal states (`serviceOrders.status` in `['entregue', 'cancelado']`, `sales.status == 'cancelado'`, `installments.status == 'pago'`, `commissionPayouts.status == 'pago'`) cannot be mutated by standard users once reached (admin override only).
 
 ## 2. The "Dirty Dozen" Payloads
 1. **Identity Spoofing on Shop Create**: `ownerId: "victim-uid"` -> Rejected (`incoming().ownerId == request.auth.uid`).

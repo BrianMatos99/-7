@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronUp,
   AlertTriangle,
+  Cake,
   Paperclip,
   ExternalLink,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import {
   addDaysToISO,
   buildWhatsAppHref,
   formatDateBR,
+  getBirthdayStatus,
   isValidWhatsAppPhone,
   makeSafeId,
   todayISO,
@@ -80,7 +82,7 @@ export const CustomersView: React.FC<Props> = ({
 }) => {
   const { notify } = useToast();
   const [search, setSearch] = useState('');
-  const [filterMode, setFilterMode] = useState<'all' | 'birthday' | 'renewal'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'birthday_today' | 'birthday' | 'renewal'>('all');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [showCustomerModal, setShowCustomerModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -152,30 +154,47 @@ export const CustomersView: React.FC<Props> = ({
     setOeAltura(odAltura);
   };
 
-  const currentMonth = String(new Date().getMonth() + 1).padStart(2, '0');
+  const today = todayISO();
 
-  const birthdayCount = useMemo(
-    () => customers.filter((c) => c.birthDate?.slice(5, 7) === currentMonth).length,
-    [customers, currentMonth]
+  const scopedCustomersList = useMemo(
+    () => customers.filter((c) => activeStoreId === 'all' || c.storeId === activeStoreId),
+    [customers, activeStoreId]
   );
+
+  const birthdayReminders = useMemo(() => {
+    const withStatus = scopedCustomersList
+      .map((c) => ({ customer: c, status: getBirthdayStatus(c.birthDate, today) }))
+      .filter((item) => item.status.isValid);
+    const todayList = withStatus.filter((i) => i.status.isToday);
+    const upcomingList = withStatus
+      .filter((i) => i.status.isUpcoming7Days)
+      .sort((a, b) => a.status.daysUntil - b.status.daysUntil);
+    const monthList = withStatus.filter((i) => i.status.isThisMonth);
+    return { todayList, upcomingList, monthList };
+  }, [scopedCustomersList, today]);
+
+  const birthdayTodayCount = birthdayReminders.todayList.length;
+  const birthdayCount = birthdayReminders.monthList.length;
 
   const renewalCount = useMemo(
     () =>
-      customers.filter((c) => {
+      scopedCustomersList.filter((c) => {
         if (!c.lastExamDate) return false;
         const diffDays =
           (Date.now() - new Date(c.lastExamDate).getTime()) / (1000 * 60 * 60 * 24);
         return diffDays >= 365;
       }).length,
-    [customers]
+    [scopedCustomersList]
   );
 
   const filteredCustomers = useMemo(() => {
-    return customers
-      .filter((c) => activeStoreId === 'all' || c.storeId === activeStoreId)
+    return scopedCustomersList
       .filter((c) => {
+        if (filterMode === 'birthday_today') {
+          return getBirthdayStatus(c.birthDate, today).isToday;
+        }
         if (filterMode === 'birthday') {
-          return c.birthDate?.slice(5, 7) === currentMonth;
+          return getBirthdayStatus(c.birthDate, today).isThisMonth;
         }
         if (filterMode === 'renewal') {
           if (!c.lastExamDate) return false;
@@ -194,7 +213,7 @@ export const CustomersView: React.FC<Props> = ({
           (c.cpf || '').toLowerCase().includes(q)
         );
       });
-  }, [customers, activeStoreId, filterMode, search, currentMonth]);
+  }, [scopedCustomersList, filterMode, search, today]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId) || null,
@@ -501,6 +520,74 @@ export const CustomersView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Lembretes de Aniversário */}
+      {(birthdayReminders.todayList.length > 0 || birthdayReminders.upcomingList.length > 0) && (
+        <div className="tech-surface gold-rim border rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cake className="w-4 h-4 text-[#F5C451]" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-white">
+                Lembretes de Aniversário
+              </h2>
+              <span className="text-xs text-slate-400">
+                · {birthdayReminders.todayList.length} hoje · {birthdayReminders.upcomingList.length} nos próximos 7 dias
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilterMode(birthdayTodayCount > 0 ? 'birthday_today' : 'birthday')}
+              className="text-xs font-semibold text-[#F5C451] hover:underline cursor-pointer"
+            >
+              Filtrar lista
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {[...birthdayReminders.todayList, ...birthdayReminders.upcomingList]
+              .slice(0, 6)
+              .map(({ customer, status }) => (
+                <div
+                  key={customer.id}
+                  className="p-3 rounded-lg tech-inset border border-[#D4AF37]/25 flex items-center justify-between gap-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCustomerId(customer.id)}
+                    className="text-left min-w-0 flex-1 cursor-pointer"
+                  >
+                    <p className="text-xs font-semibold text-white truncate">{customer.name}</p>
+                    <p className="text-[11px] font-mono tabular-nums mt-0.5">
+                      <span className={status.isToday ? 'text-[#FFF1A8] font-bold' : 'text-[#F5C451]'}>
+                        {status.isToday
+                          ? `Hoje (${status.dayMonthLabel})`
+                          : `Em ${status.daysUntil}d (${status.dayMonthLabel})`}
+                      </span>
+                      {status.ageTurning ? (
+                        <span className="text-slate-400"> · {status.ageTurning} anos</span>
+                      ) : null}
+                    </p>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <a
+                      href={buildWhatsAppHref(
+                        customer.phone,
+                        buildCustomerMessage(customer, 'birthday')
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Enviar parabéns no WhatsApp"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded-lg hover:bg-emerald-500/20 whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>Parabéns</span>
+                    </a>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
       {/* Filtros e Busca */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
@@ -516,8 +603,9 @@ export const CustomersView: React.FC<Props> = ({
 
         <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg w-fit overflow-x-auto">
           {[
-            { id: 'all', label: `Todos (${customers.length})` },
-            { id: 'birthday', label: `Aniversariantes (${birthdayCount})` },
+            { id: 'all', label: `Todos (${scopedCustomersList.length})` },
+            { id: 'birthday_today', label: `Hoje (${birthdayTodayCount})` },
+            { id: 'birthday', label: `Anivers. Mês (${birthdayCount})` },
             { id: 'renewal', label: `Revisão 12m (${renewalCount})` },
           ].map((tab) => (
             <button
@@ -559,7 +647,7 @@ export const CustomersView: React.FC<Props> = ({
                 <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                   <tr>
                     <th className="text-left font-semibold px-4 py-2.5 whitespace-nowrap">Cliente</th>
-                    <th className="text-left font-semibold px-4 py-2.5 whitespace-nowrap">WhatsApp</th>
+                    <th className="text-left font-semibold px-4 py-2.5 whitespace-nowrap">Nascimento / WhatsApp</th>
                     <th className="text-right font-semibold px-4 py-2.5 whitespace-nowrap">Último exame</th>
                   </tr>
                 </thead>
@@ -567,6 +655,7 @@ export const CustomersView: React.FC<Props> = ({
                   {filteredCustomers.map((c) => {
                     const isSelected = c.id === selectedCustomer?.id;
                     const rxCount = prescriptions.filter((p) => p.customerId === c.id).length;
+                    const bStatus = getBirthdayStatus(c.birthDate, today);
                     return (
                       <tr
                         key={c.id}
@@ -576,14 +665,24 @@ export const CustomersView: React.FC<Props> = ({
                         }`}
                       >
                         <td className="px-4 py-3">
-                          <p className="font-semibold text-white">{c.name}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-semibold text-white">{c.name}</p>
+                            {bStatus.isToday && (
+                              <span className="text-[11px] font-semibold text-[#F5C451]">
+                                · Aniv. hoje
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-400">
                             {rxCount} {rxCount === 1 ? 'receita' : 'receitas'}
                             {c.convenio ? ` · ${c.convenio}` : ''}
                           </p>
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap">
-                          {c.phone}
+                        <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap">
+                          <p className={bStatus.isToday ? 'text-[#FFF1A8] font-semibold' : 'text-slate-300'}>
+                            {c.birthDate ? formatDateBR(c.birthDate) : 'Sem nasc.'}
+                          </p>
+                          <p className="text-slate-400">{c.phone}</p>
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
                           {formatDateBR(c.lastExamDate)}

@@ -13,6 +13,9 @@
         "whatsappTemplateBirthday": { "type": "string", "maxLength": 400 },
         "whatsappTemplateRenewal": { "type": "string", "maxLength": 400 },
         "activeStoreId": { "type": "string", "maxLength": 128 },
+        "managerLogin": { "type": "string", "maxLength": 60 },
+        "managerPassSalt": { "type": "string", "maxLength": 64 },
+        "managerPassHash": { "type": "string", "maxLength": 128 },
         "seededDemo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -213,10 +216,24 @@
         "minStock": { "type": "number" },
         "supplier": { "type": "string", "maxLength": 80 },
         "imageKey": { "type": "string", "maxLength": 40 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "sku", "barcode", "name", "category", "storeId", "costPrice", "salePrice", "stockQty", "minStock", "createdAt", "updatedAt"]
+    },
+    "ProductMedia": {
+      "title": "ProductMedia",
+      "description": "Miniatura otimizada da foto anexada a um produto do estoque.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dataUrl": { "type": "string", "minLength": 1, "maxLength": 90000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "productId", "dataUrl", "createdAt", "updatedAt"]
     },
     "Sale": {
       "title": "Sale",
@@ -448,6 +465,33 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "storeId", "action", "actorName", "actorRole", "targetType", "targetLabel", "details", "createdAtISO", "createdAt", "updatedAt"]
+    },
+    "CommissionPayout": {
+      "title": "CommissionPayout",
+      "description": "Fechamento e pagamento de comissão para vendedores e colaboradores.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "periodStart": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "periodEnd": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "basis": { "type": "string", "enum": ["faturamento", "margem"] },
+        "salesCount": { "type": "number" },
+        "salesTotal": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "bonusAmount": { "type": "number" },
+        "deductionAmount": { "type": "number" },
+        "netAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pendente", "pago"] },
+        "paidDate": { "type": "string", "maxLength": 12 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "staffId", "staffName", "periodStart", "periodEnd", "basis", "salesCount", "salesTotal", "commissionRate", "commissionAmount", "bonusAmount", "deductionAmount", "netAmount", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -478,6 +522,10 @@
     "/shops/{shopId}/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
       "description": "Catálogo e estoque de produtos e serviços."
+    },
+    "/shops/{shopId}/productMedia/{productId}": {
+      "schema": { "$ref": "#/entities/ProductMedia" },
+      "description": "Fotos anexadas e compactadas para visualização de produtos no estoque."
     },
     "/shops/{shopId}/sales/{saleId}": {
       "schema": { "$ref": "#/entities/Sale" },
@@ -526,6 +574,10 @@
     "/shops/{shopId}/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLogEntry" },
       "description": "Trilha de auditoria para descontos acima do limite, alterações de preço, cancelamentos e estornos."
+    },
+    "/shops/{shopId}/commissionPayouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/CommissionPayout" },
+      "description": "Fechamentos e pagamentos de comissões de vendedores e equipe."
     }
   }
 }

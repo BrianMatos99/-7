@@ -25,6 +25,7 @@ import {
 } from 'firebase/firestore';
 import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
+import { triggerSmartPrint } from '../lib/printHelper';
 import {
   CUSTOMER_DOC_STATUS_LABELS,
   CUSTOMER_DOC_TYPE_LABELS,
@@ -111,6 +112,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
   const [cNotes, setCNotes] = useState('');
   const [savingCustomer, setSavingCustomer] = useState(false);
   const saveCustomerLockRef = useRef(false);
+  const dossierSheetRef = useRef<HTMLDivElement>(null);
 
   // Formulário inline de Novo Documento no Ficheiro
   const [showDocForm, setShowDocForm] = useState(false);
@@ -1361,8 +1363,8 @@ export const CustomerDossierPanel: React.FC<Props> = ({
 
       {/* Modal Ficha / Dossiê para Impressão */}
       {showPrintDossier && selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 print-sheet-overlay">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto ideal-pop print-sheet-card">
             <div className="flex items-center justify-between no-print">
               <h3 className="font-display text-lg font-bold text-white">
                 Ficha Cadastral & Ficheiro — {selectedCustomer.name}
@@ -1376,7 +1378,10 @@ export const CustomerDossierPanel: React.FC<Props> = ({
               </button>
             </div>
 
-            <div className="bg-white border border-slate-300 rounded-lg p-5 space-y-4 text-xs text-slate-800">
+            <div
+              ref={dossierSheetRef}
+              className="bg-white border border-slate-300 rounded-lg p-5 space-y-4 text-xs text-slate-800"
+            >
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <div>
                   <p className="font-display text-base font-bold text-slate-900">
@@ -1436,7 +1441,14 @@ export const CustomerDossierPanel: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() =>
+                  triggerSmartPrint({
+                    element: dossierSheetRef.current,
+                    title: `Ficha ${selectedCustomer.name} — ${shop.name}`,
+                    filenameBase: `ficha-${selectedCustomer.name}`,
+                    onNotify: notify,
+                  })
+                }
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer"
               >
                 <Printer className="w-4 h-4" />

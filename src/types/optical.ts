@@ -95,6 +95,9 @@ export interface Shop {
   whatsappTemplateBirthday?: string;
   whatsappTemplateRenewal?: string;
   activeStoreId?: string;
+  managerLogin?: string;
+  managerPassSalt?: string;
+  managerPassHash?: string;
   seededDemo: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -285,6 +288,16 @@ export interface Product {
   minStock: number;
   supplier?: string;
   imageKey?: string;
+  imageUrl?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ProductMedia {
+  id: string;
+  ownerId: string;
+  productId: string;
+  dataUrl: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -485,6 +498,32 @@ export interface AuditLogEntry {
   updatedAt?: Timestamp;
 }
 
+export type CommissionBasis = 'faturamento' | 'margem';
+export type CommissionPayoutStatus = 'pendente' | 'pago';
+
+export interface CommissionPayout {
+  id: string;
+  ownerId: string;
+  storeId: string;
+  staffId: string;
+  staffName: string;
+  periodStart: string;
+  periodEnd: string;
+  basis: CommissionBasis;
+  salesCount: number;
+  salesTotal: number;
+  commissionRate: number;
+  commissionAmount: number;
+  bonusAmount: number;
+  deductionAmount: number;
+  netAmount: number;
+  status: CommissionPayoutStatus;
+  paidDate?: string;
+  notes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 export const FIELD_LIMITS = {
   shopName: 80,
   customerName: 100,
@@ -623,6 +662,31 @@ export const PRODUCT_IMAGE_MAP: Record<string, string> = {
   titanium: '/src/assets/images/frame_titanium_gold_1797452197470.jpg',
   sunglasses: '/src/assets/images/sunglasses_polarized_1797452197732.jpg',
 };
+
+export function resolveProductImageSrc(
+  product: Product,
+  productMediaMap?: Record<string, string>
+): string | undefined {
+  if (product.imageKey === 'media') {
+    const media = productMediaMap?.[product.id];
+    if (media && /^data:image\/(webp|jpeg|png);base64,[a-zA-Z0-9+/=]+$/.test(media)) {
+      return media;
+    }
+  }
+  if (product.imageKey === 'url' && product.imageUrl) {
+    const trimmed = product.imageUrl.trim();
+    if (/^(https?:\/\/|\/)/i.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  if (product.imageKey && PRODUCT_IMAGE_MAP[product.imageKey]) {
+    return PRODUCT_IMAGE_MAP[product.imageKey];
+  }
+  if (product.imageUrl && /^(https?:\/\/|\/)/i.test(product.imageUrl.trim())) {
+    return product.imageUrl.trim();
+  }
+  return undefined;
+}
 
 export function formatBRL(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
@@ -856,3 +920,80 @@ export function formatMonthYearLabel(monthKey: string): string {
   if (!y || !m || m < 1 || m > 12) return monthKey;
   return `${months[m - 1]} / ${y}`;
 }
+
+export function getTimestampISODate(ts: unknown): string {
+  const obj = ts as { toDate?: () => Date; seconds?: number } | undefined;
+  let dt: Date | null = null;
+  if (obj && typeof obj.toDate === 'function') {
+    dt = obj.toDate();
+  } else if (obj && typeof obj.seconds === 'number') {
+    dt = new Date(obj.seconds * 1000);
+  }
+  if (!dt || Number.isNaN(dt.getTime())) return '';
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export interface BirthdayStatus {
+  isValid: boolean;
+  isToday: boolean;
+  isThisMonth: boolean;
+  isUpcoming7Days: boolean;
+  daysUntil: number;
+  ageTurning: number | null;
+  dayMonthLabel: string;
+}
+
+export function getBirthdayStatus(
+  birthDate?: string,
+  referenceISO: string = todayISO()
+): BirthdayStatus {
+  const invalid: BirthdayStatus = {
+    isValid: false,
+    isToday: false,
+    isThisMonth: false,
+    isUpcoming7Days: false,
+    daysUntil: 999,
+    ageTurning: null,
+    dayMonthLabel: '—',
+  };
+  if (!birthDate) return invalid;
+  const parts = birthDate.trim().split('-');
+  if (parts.length !== 3) return invalid;
+  const by = Number(parts[0]);
+  const bm = Number(parts[1]);
+  const bd = Number(parts[2]);
+  if (!by || !bm || !bd || bm < 1 || bm > 12 || bd < 1 || bd > 31) return invalid;
+
+  const refParts = referenceISO.split('-').map(Number);
+  const ry = refParts[0];
+  const rm = refParts[1];
+  const rd = refParts[2];
+  if (!ry || !rm || !rd) return invalid;
+
+  const refUtc = Date.UTC(ry, rm - 1, rd);
+  let targetYear = ry;
+  let nextUtc = Date.UTC(targetYear, bm - 1, bd);
+  if (nextUtc < refUtc) {
+    targetYear = ry + 1;
+    nextUtc = Date.UTC(targetYear, bm - 1, bd);
+  }
+  const daysUntil = Math.round((nextUtc - refUtc) / 86_400_000);
+  const isToday = bm === rm && bd === rd;
+  const isThisMonth = bm === rm;
+  const isUpcoming7Days = daysUntil > 0 && daysUntil <= 7;
+  const ageTurning = targetYear > by ? targetYear - by : null;
+  const dayMonthLabel = `${String(bd).padStart(2, '0')}/${String(bm).padStart(2, '0')}`;
+
+  return {
+    isValid: true,
+    isToday,
+    isThisMonth,
+    isUpcoming7Days,
+    daysUntil,
+    ageTurning,
+    dayMonthLabel,
+  };
+}
+

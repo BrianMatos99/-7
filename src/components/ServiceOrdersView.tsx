@@ -21,6 +21,7 @@ import {
 import { deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
+import { triggerSmartPrint } from '../lib/printHelper';
 import { BRAND_LOGO_URL } from '../App';
 import { IdealBrandMark } from './IdealBrandMark';
 import { NewOrderWorkbench } from './NewOrderWorkbench';
@@ -163,6 +164,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
   const [deleteConfirmOrder, setDeleteConfirmOrder] = useState<ServiceOrder | null>(null);
   const [deletingOrder, setDeletingOrder] = useState(false);
   const [printOrder, setPrintOrder] = useState<ServiceOrder | null>(null);
+  const printSheetRef = useRef<HTMLDivElement>(null);
   const [logoError, setLogoError] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -1636,7 +1638,10 @@ export const ServiceOrdersView: React.FC<Props> = ({
               </button>
             </div>
 
-            <div className="bg-white text-slate-900 border border-slate-300 rounded-lg p-5 space-y-4 text-xs sm:text-sm">
+            <div
+              ref={printSheetRef}
+              className="bg-white text-slate-900 border border-slate-300 rounded-lg p-5 space-y-4 text-xs sm:text-sm"
+            >
               {/* Cabeçalho da Ficha */}
               <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-slate-300 pb-3">
                 <div className="flex items-center gap-3">
@@ -1861,7 +1866,14 @@ export const ServiceOrdersView: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() =>
+                  triggerSmartPrint({
+                    element: printSheetRef.current,
+                    title: `Ficha ${printOrder.orderNumber} — ${shop.name}`,
+                    filenameBase: `ficha-${printOrder.orderNumber}`,
+                    onNotify: notify,
+                  })
+                }
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer"
               >
                 <Printer className="w-4 h-4" />

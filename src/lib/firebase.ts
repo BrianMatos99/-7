@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { recordDatabaseError } from './syncQueue';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -74,6 +75,7 @@ export function logFirestoreError(
   extraDetails?: {
     batchOperations?: BatchOperationDebugInfo[];
     payloadSummary?: Record<string, unknown>;
+    stageLabel?: string;
   }
 ): FirestoreErrorInfo {
   const firebaseCode =
@@ -103,11 +105,28 @@ export function logFirestoreError(
     ...(extraDetails?.payloadSummary ? { payloadSummary: extraDetails.payloadSummary } : {}),
   };
 
+  const inferredCollection =
+    extraDetails?.batchOperations?.[0]?.collection ||
+    (path ? path.split('/').filter(Boolean).slice(-2, -1)[0] || path : 'firestore');
+
+  recordDatabaseError({
+    operationType,
+    collection: inferredCollection,
+    path,
+    code: firebaseCode || 'firestore-error',
+    message: firebaseMessage,
+    friendlyMessage: getFriendlyFirestoreError(error),
+    stageLabel: extraDetails?.stageLabel,
+    payloadSummary: extraDetails?.payloadSummary,
+    batchOperations: extraDetails?.batchOperations,
+  });
+
   console.error('[Firebase Debug] Erro Firestore:', {
     operationType,
     path,
     firebaseCode: firebaseCode || 'unknown',
     firebaseMessage,
+    ...(extraDetails?.stageLabel ? { stageLabel: extraDetails.stageLabel } : {}),
     ...(extraDetails?.batchOperations ? { batchOperations: extraDetails.batchOperations } : {}),
     ...(extraDetails?.payloadSummary ? { payloadSummary: extraDetails.payloadSummary } : {}),
     rawError: error,

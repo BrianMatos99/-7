@@ -5,19 +5,20 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  Clock,
+  RefreshCw,
   ScanLine,
   Search,
   ShoppingCart,
   UserPlus,
 } from 'lucide-react';
-import { doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import {
-  BatchOperationDebugInfo,
-  db,
-  getFriendlyFirestoreError,
-  logFirestoreError,
-  OperationType,
-} from '../lib/firebase';
+  draftStorage,
+  formatShortTimeFromISO,
+  removeQueuedOperation,
+} from '../lib/syncQueue';
+import { getOpticalRepository } from '../repositories/localAndPostgresRepositories';
+import type { SaveOrderTransactionInput } from '../repositories/opticalRepository';
 import { useToast } from '../lib/toast';
 import { OpticalRxDiagram } from './OpticalRxDiagram';
 import { RxCompactGrid, RxEyeValues } from './RxStepperFields';
@@ -265,6 +266,16 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   const [orderNotes, setOrderNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [failedStage, setFailedStage] = useState('');
+  const [lastQueuedOpId, setLastQueuedOpId] = useState<string | null>(null);
+  const [retryingQueued, setRetryingQueued] = useState(false);
+  const [keptInQueueBanner, setKeptInQueueBanner] = useState(false);
+  const lastEmbeddedParamsRef = useRef<EmbeddedOrderCheckoutParams | undefined>(undefined);
+
+  const draftScopeKey = `os:${shop.id}:${embeddedInPOS ? 'pos' : 'standalone'}`;
+  const [lastDraftSavedAt, setLastDraftSavedAt] = useState('');
+  const [restoredDraftAt, setRestoredDraftAt] = useState('');
+  const draftLoadedRef = useRef(false);
 
   // Opções secundárias recolhidas para manter a tela limpa
   const [showAdvancedRx, setShowAdvancedRx] = useState(false);
@@ -379,6 +390,144 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       setSelectedRxId(initialPrescription.id);
     }
   }, [initialPrescription]);
+
+  // Restauração automática de rascunho local da O.S.
+  useEffect(() => {
+    if (draftLoadedRef.current || initialCustomer || initialPrescription) return;
+    draftLoadedRef.current = true;
+    const saved = draftStorage.load<Record<string, unknown>>(draftScopeKey);
+    if (!saved || !saved.data) return;
+    const d = saved.data;
+    const hasMeaningful = Boolean(
+      (typeof d.frameDescription === 'string' && d.frameDescription.trim()) ||
+        (typeof d.lensDescription === 'string' && d.lensDescription.trim()) ||
+        (typeof d.qName === 'string' && d.qName.trim()) ||
+        (typeof d.orderNotes === 'string' && d.orderNotes.trim()) ||
+        (typeof d.totalAmount === 'string' && Number(d.totalAmount) > 0)
+    );
+    if (!hasMeaningful) return;
+
+    if (d.customerMode === 'existing' || d.customerMode === 'quick') {
+      userToggledCustomerModeRef.current = true;
+      setCustomerMode(d.customerMode);
+    }
+    if (typeof d.qName === 'string') setQName(d.qName);
+    if (typeof d.qPhone === 'string') setQPhone(d.qPhone);
+    if (typeof d.qBirth === 'string') setQBirth(d.qBirth);
+    if (typeof d.qConvenio === 'string') setQConvenio(d.qConvenio);
+    if (typeof d.isSolarNoRx === 'boolean') setIsSolarNoRx(d.isSolarNoRx);
+    if (typeof d.odEsf === 'string') setOdEsf(d.odEsf);
+    if (typeof d.odCil === 'string') setOdCil(d.odCil);
+    if (typeof d.odEixo === 'string') setOdEixo(d.odEixo);
+    if (typeof d.odAdd === 'string') setOdAdd(d.odAdd);
+    if (typeof d.odDnp === 'string') setOdDnp(d.odDnp);
+    if (typeof d.odAltura === 'string') setOdAltura(d.odAltura);
+    if (typeof d.oeEsf === 'string') setOeEsf(d.oeEsf);
+    if (typeof d.oeCil === 'string') setOeCil(d.oeCil);
+    if (typeof d.oeEixo === 'string') setOeEixo(d.oeEixo);
+    if (typeof d.oeAdd === 'string') setOeAdd(d.oeAdd);
+    if (typeof d.oeDnp === 'string') setOeDnp(d.oeDnp);
+    if (typeof d.oeAltura === 'string') setOeAltura(d.oeAltura);
+    if (typeof d.extraDetails === 'string') setExtraDetails(d.extraDetails);
+    if (typeof d.isCustomerFrame === 'boolean') setIsCustomerFrame(d.isCustomerFrame);
+    if (Array.isArray(d.selectedDamageFlags)) {
+      setSelectedDamageFlags(d.selectedDamageFlags.filter((x): x is string => typeof x === 'string'));
+    }
+    if (typeof d.damageNotes === 'string') setDamageNotes(d.damageNotes);
+    if (typeof d.frameProductId === 'string') setFrameProductId(d.frameProductId);
+    if (typeof d.frameDescription === 'string') setFrameDescription(d.frameDescription);
+    if (typeof d.lensDescription === 'string') setLensDescription(d.lensDescription);
+    if (Array.isArray(d.selectedTreatments)) {
+      setSelectedTreatments(d.selectedTreatments.filter((x): x is string => typeof x === 'string'));
+    }
+    if (typeof d.totalAmount === 'string') setTotalAmount(d.totalAmount);
+    if (typeof d.discountAmount === 'string') setDiscountAmount(d.discountAmount);
+    if (typeof d.depositAmount === 'string') setDepositAmount(d.depositAmount);
+    if (typeof d.orderNotes === 'string') setOrderNotes(d.orderNotes);
+    const shortTime = formatShortTimeFromISO(saved.savedAtISO);
+    setRestoredDraftAt(shortTime);
+    setLastDraftSavedAt(shortTime);
+  }, [draftScopeKey, initialCustomer, initialPrescription]);
+
+  // Auto-save debounced (~400ms) para nunca perder dados digitados
+  useEffect(() => {
+    const hasMeaningful = Boolean(
+      frameDescription.trim() ||
+        lensDescription.trim() ||
+        qName.trim() ||
+        orderNotes.trim() ||
+        Number(totalAmount) > 0
+    );
+    if (!hasMeaningful) return;
+    const timer = window.setTimeout(() => {
+      const iso = draftStorage.save(draftScopeKey, {
+        customerMode,
+        qName,
+        qPhone,
+        qBirth,
+        qConvenio,
+        isSolarNoRx,
+        odEsf,
+        odCil,
+        odEixo,
+        odAdd,
+        odDnp,
+        odAltura,
+        oeEsf,
+        oeCil,
+        oeEixo,
+        oeAdd,
+        oeDnp,
+        oeAltura,
+        extraDetails,
+        isCustomerFrame,
+        selectedDamageFlags,
+        damageNotes,
+        frameProductId,
+        frameDescription,
+        lensDescription,
+        selectedTreatments,
+        totalAmount,
+        discountAmount,
+        depositAmount,
+        orderNotes,
+      });
+      setLastDraftSavedAt(formatShortTimeFromISO(iso));
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    draftScopeKey,
+    customerMode,
+    qName,
+    qPhone,
+    qBirth,
+    qConvenio,
+    isSolarNoRx,
+    odEsf,
+    odCil,
+    odEixo,
+    odAdd,
+    odDnp,
+    odAltura,
+    oeEsf,
+    oeCil,
+    oeEixo,
+    oeAdd,
+    oeDnp,
+    oeAltura,
+    extraDetails,
+    isCustomerFrame,
+    selectedDamageFlags,
+    damageNotes,
+    frameProductId,
+    frameDescription,
+    lensDescription,
+    selectedTreatments,
+    totalAmount,
+    discountAmount,
+    depositAmount,
+    orderNotes,
+  ]);
 
   const operatorRole = activeOperator?.role || selectedSeller?.role || 'vendedor';
   const discountCheck = validateDiscountByRole({
@@ -733,77 +882,20 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       return;
     }
 
-    const batchOps: BatchOperationDebugInfo[] = [];
-
     submitLockRef.current = true;
     setSaving(true);
+    setFailedStage('');
+    setKeptInQueueBanner(false);
+    lastEmbeddedParamsRef.current = embeddedParams;
+
     try {
-      const batch = writeBatch(db);
-
-      if (customerMode === 'quick') {
-        const custPath = `shops/${shop.id}/customers/${resolvedCustomerId}`;
-        batchOps.push({ operation: 'create', collection: 'customers', path: custPath });
-        batch.set(doc(db, 'shops', shop.id, 'customers', resolvedCustomerId), {
-          ownerId: uid,
-          name: resolvedCustomerName,
-          cpf: '',
-          phone: resolvedCustomerPhone,
-          birthDate: qBirth.slice(0, 12),
-          email: '',
-          convenio: qConvenio.trim().slice(0, 60),
-          storeId: effectiveStoreId,
-          allergies: '',
-          preferences: '',
-          notes: '',
-          lastExamDate: !isSolarNoRx ? examDate.slice(0, 12) : '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
       let resolvedRxId = matchedSavedRx ? matchedSavedRx.id.slice(0, 128) : '';
-      let rxSummary = isSolarNoRx ? 'Óculos Solar sem Grau' : '';
       let createdNewRxForExisting = false;
-
-      if (!isSolarNoRx && includePrescription) {
-        rxSummary =
-          `OD ${odEsf} ${odCil} ${odEixo} | OE ${oeEsf} ${oeCil} ${oeEixo}`.trim();
-        if (!matchedSavedRx || customerMode === 'quick') {
-          resolvedRxId = makeSafeId('rx').slice(0, 128);
-          createdNewRxForExisting = customerMode === 'existing';
-          const rxPath = `shops/${shop.id}/prescriptions/${resolvedRxId}`;
-          batchOps.push({ operation: 'create', collection: 'prescriptions', path: rxPath });
-          batch.set(doc(db, 'shops', shop.id, 'prescriptions', resolvedRxId), {
-            ownerId: uid,
-            customerId: resolvedCustomerId,
-            customerName: resolvedCustomerName,
-            origin,
-            professionalName: profName.trim().slice(0, 80),
-            professionalCrm: profCrm.trim().slice(0, 30),
-            examDate: examDate.slice(0, 12),
-            expiryDate: addDaysToISO(examDate, 365).slice(0, 12),
-            lensType,
-            odEsf: odEsf.trim().slice(0, 12) || '0,00',
-            odCil: odCil.trim().slice(0, 12) || '0,00',
-            odEixo: odEixo.trim().slice(0, 8),
-            odAdd: odAdd.trim().slice(0, 12),
-            odDnp: odDnp.trim().slice(0, 12),
-            odAltura: odAltura.trim().slice(0, 12),
-            oeEsf: oeEsf.trim().slice(0, 12) || '0,00',
-            oeCil: oeCil.trim().slice(0, 12) || '0,00',
-            oeEixo: oeEixo.trim().slice(0, 8),
-            oeAdd: oeAdd.trim().slice(0, 12),
-            oeDnp: oeDnp.trim().slice(0, 12),
-            oeAltura: oeAltura.trim().slice(0, 12),
-            dpTotal: '',
-            prisma: prisma.trim().slice(0, 24),
-            medidaAro: medidaAro.trim().slice(0, 24),
-            queixa: '',
-            notes: extraDetails.trim().slice(0, 400),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
+      const shouldPersistRx =
+        !isSolarNoRx && includePrescription && (!matchedSavedRx || customerMode === 'quick');
+      if (shouldPersistRx) {
+        resolvedRxId = makeSafeId('rx').slice(0, 128);
+        createdNewRxForExisting = customerMode === 'existing';
       }
 
       const osId = makeSafeId('os');
@@ -813,38 +905,11 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       );
       const orderNumber = `OS-${maxOsNumber + 1}`.slice(0, 24);
 
-      const isValidStockFrameDoc = Boolean(
-        !isCustomerFrame &&
-          selectedFrameProduct &&
-          selectedFrameProduct.category !== 'servico' &&
-          selectedFrameProduct.ownerId === uid &&
-          selectedFrameProduct.createdAt &&
-          selectedFrameProduct.updatedAt &&
-          selectedFrameProduct.barcode &&
-          selectedFrameProduct.sku &&
-          selectedFrameProduct.name &&
-          selectedFrameProduct.category &&
-          selectedFrameProduct.storeId &&
-          typeof selectedFrameProduct.costPrice === 'number' &&
-          selectedFrameProduct.costPrice >= 0 &&
-          typeof selectedFrameProduct.salePrice === 'number' &&
-          selectedFrameProduct.salePrice >= 0 &&
-          typeof selectedFrameProduct.stockQty === 'number' &&
-          selectedFrameProduct.stockQty >= 0 &&
-          typeof selectedFrameProduct.minStock === 'number' &&
-          selectedFrameProduct.minStock >= 0
-      );
-
       const shouldReserveFrame =
         !isCloseSale &&
         !isCustomerFrame &&
         Boolean(selectedFrameProduct) &&
         selectedFrameProduct!.category !== 'servico';
-
-      let createdSaleObj: Sale | null = null;
-      let saleNumber = '';
-      let saleId = '';
-      const nonBatchProductUpdates: { id: string; stockQty: number; reservedQty?: number }[] = [];
 
       const supportsInstallments =
         effectivePaymentMethod === 'credito' ||
@@ -854,6 +919,16 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       const normalizedInstallments = supportsInstallments
         ? Math.max(1, Math.min(36, Math.round(effectiveInstallmentsCount) || 1))
         : 1;
+
+      const resolvedOsStatus: ServiceOrderStatus = isCloseSale
+        ? 'montagem'
+        : effectiveStatus === 'aprovado'
+          ? 'aprovado'
+          : 'orcamento';
+
+      let saleId = '';
+      let saleNumber = '';
+      let salePayloadInput: SaveOrderTransactionInput['sale'];
 
       if (isCloseSale && embeddedParams) {
         saleId = makeSafeId('sale');
@@ -872,175 +947,168 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           .join(' · ')
           .slice(0, 400);
 
-        const salePayload = {
-          ownerId: uid,
-          saleNumber,
-          storeId: effectiveStoreId,
-          customerId: resolvedCustomerId,
-          customerName: resolvedCustomerName,
-          serviceOrderId: osId,
-          sellerId: (effectiveSeller?.id || '').slice(0, 128),
-          sellerName: (effectiveSeller?.name || 'Balcão').slice(0, 80),
-          commissionRate: commRate,
-          commissionAmount: commAmount,
-          paymentMethod: effectivePaymentMethod,
-          installmentsCount: Math.min(12, normalizedInstallments),
-          totalAmount: amountChargedNow,
-          discountAmount: effectiveDiscountTotal,
-          fiscalStatus:
-            embeddedParams.fiscalType === 'nenhuma' ? 'nao_solicitada' : 'pendente',
-          fiscalType: embeddedParams.fiscalType,
-          fiscalNumber: '',
-          itemsSummary,
-          status:
-            effectivePaymentMethod === 'crediario' || effectivePaymentMethod === 'boleto'
-              ? 'crediario'
-              : 'pago',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+        const productSnapshots: NonNullable<SaveOrderTransactionInput['sale']>['productSnapshots'] = {};
+        const addProdSnap = (prod: Product) => {
+          productSnapshots[prod.id] = {
+            id: prod.id,
+            ownerId: prod.ownerId,
+            barcode: prod.barcode,
+            sku: prod.sku,
+            name: prod.name,
+            category: prod.category,
+            storeId: prod.storeId,
+            stockQty: prod.stockQty,
+            reservedQty: prod.reservedQty,
+            hasTimestamps: Boolean(prod.createdAt && prod.updatedAt),
+          };
         };
-        const salePath = `shops/${shop.id}/sales/${saleId}`;
-        batchOps.push({ operation: 'create', collection: 'sales', path: salePath });
-        batch.set(doc(db, 'shops', shop.id, 'sales', saleId), salePayload);
-        createdSaleObj = {
-          id: saleId,
-          ...(salePayload as unknown as Omit<Sale, 'id'>),
-        };
-
-        // Baixa atômica de estoque da armação + produtos extras
-        const stockDeductionMap = new Map<string, number>();
         for (const item of extraCartItems) {
           if (!item.productId) continue;
           const prod = products.find((p) => p.id === item.productId);
-          if (prod && prod.category !== 'servico') {
-            stockDeductionMap.set(prod.id, (stockDeductionMap.get(prod.id) || 0) + item.qty);
-          }
+          if (prod && prod.category !== 'servico') addProdSnap(prod);
         }
         if (!isCustomerFrame && selectedFrameProduct && selectedFrameProduct.category !== 'servico') {
-          stockDeductionMap.set(
-            selectedFrameProduct.id,
-            (stockDeductionMap.get(selectedFrameProduct.id) || 0) + 1
-          );
+          addProdSnap(selectedFrameProduct);
         }
 
-        stockDeductionMap.forEach((qtyToDeduct, prodId) => {
-          const prod = products.find((p) => p.id === prodId);
-          if (!prod) return;
-          const nextStock = Math.max(0, prod.stockQty - qtyToDeduct);
-          if (
-            prod.ownerId === uid &&
-            prod.createdAt &&
-            prod.updatedAt &&
-            prod.barcode &&
-            prod.sku &&
-            prod.name &&
-            prod.category &&
-            prod.storeId
-          ) {
-            const prodPath = `shops/${shop.id}/products/${prod.id}`;
-            batchOps.push({ operation: 'update', collection: 'products', path: prodPath });
-            batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
-              stockQty: nextStock,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            nonBatchProductUpdates.push({ id: prod.id, stockQty: nextStock });
-          }
-        });
-
-        if (embeddedParams.openCashRegister) {
-          const isCash = effectivePaymentMethod === 'dinheiro';
-          const cxPath = `shops/${shop.id}/cashRegisters/${embeddedParams.openCashRegister.id}`;
-          batchOps.push({ operation: 'update', collection: 'cashRegisters', path: cxPath });
-          batch.update(doc(db, 'shops', shop.id, 'cashRegisters', embeddedParams.openCashRegister.id), {
-            cashSalesTotal:
-              (Number(embeddedParams.openCashRegister.cashSalesTotal) || 0) +
-              (isCash ? amountChargedNow : 0),
-            pixCardTotal:
-              (Number(embeddedParams.openCashRegister.pixCardTotal) || 0) +
-              (!isCash ? amountChargedNow : 0),
-            updatedAt: serverTimestamp(),
-          });
-        }
-
+        const instDueDates: string[] = [];
+        const instAmounts: number[] = [];
         if (effectivePaymentMethod === 'crediario' || effectivePaymentMethod === 'boleto') {
           const instCount = Math.min(12, normalizedInstallments);
           const baseAmt = Number((amountChargedNow / instCount).toFixed(2));
           for (let idx = 1; idx <= instCount; idx++) {
-            const instId = makeSafeId(`inst_${idx}`);
-            const amount =
+            instDueDates.push(addDaysISO(idx * 30));
+            instAmounts.push(
               idx === instCount
                 ? Number((amountChargedNow - baseAmt * (instCount - 1)).toFixed(2))
-                : baseAmt;
-            const instPath = `shops/${shop.id}/installments/${instId}`;
-            batchOps.push({ operation: 'create', collection: 'installments', path: instPath });
-            batch.set(doc(db, 'shops', shop.id, 'installments', instId), {
-              ownerId: uid,
-              saleId,
-              saleNumber,
-              customerId: resolvedCustomerId,
-              customerName: resolvedCustomerName,
-              customerPhone: resolvedCustomerPhone,
-              storeId: effectiveStoreId,
-              installmentNumber: idx,
-              totalInstallments: instCount,
-              dueDate: addDaysISO(idx * 30),
-              amount,
-              status: 'aberto',
-              paidDate: '',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
+                : baseAmt
+            );
           }
         }
-      } else if (shouldReserveFrame && isValidStockFrameDoc && selectedFrameProduct) {
-        const prodPath = `shops/${shop.id}/products/${selectedFrameProduct.id}`;
-        batchOps.push({ operation: 'update', collection: 'products', path: prodPath });
-        batch.update(doc(db, 'shops', shop.id, 'products', selectedFrameProduct.id), {
-          reservedQty: (selectedFrameProduct.reservedQty || 0) + 1,
-          updatedAt: serverTimestamp(),
-        });
+
+        salePayloadInput = {
+          saleId,
+          saleNumber,
+          commissionRate: commRate,
+          commissionAmount: commAmount,
+          amountChargedNow,
+          discountTotal: effectiveDiscountTotal,
+          fiscalType: embeddedParams.fiscalType,
+          itemsSummary,
+          extraCartItems,
+          productSnapshots,
+          ...(embeddedParams.openCashRegister
+            ? {
+                openCashRegister: {
+                  id: embeddedParams.openCashRegister.id,
+                  cashSalesTotal: embeddedParams.openCashRegister.cashSalesTotal,
+                  pixCardTotal: embeddedParams.openCashRegister.pixCardTotal,
+                },
+              }
+            : {}),
+          installmentDueDates: instDueDates,
+          installmentAmounts: instAmounts,
+        };
       }
 
-      const resolvedOsStatus: ServiceOrderStatus = isCloseSale
-        ? 'montagem'
-        : effectiveStatus === 'aprovado'
-          ? 'aprovado'
-          : 'orcamento';
+      const stageHistory = appendStageHistory(undefined, {
+        stage: resolvedOsStatus,
+        at: `${todayISO()} ${nowTimeBR()}`,
+        by: effectiveSeller?.name || activeOperator?.name || 'Balcão',
+        ...(isCloseSale ? { note: `Fechamento PDV (${saleNumber})` } : {}),
+      });
 
-      const osPayload = {
-        ownerId: uid,
-        orderNumber,
+      const txInput: SaveOrderTransactionInput = {
+        uid,
+        shopId: shop.id,
         storeId: effectiveStoreId,
+        actorName: effectiveSeller?.name || activeOperator?.name || 'Balcão',
+        actorRole: effectiveOperatorRole,
+        mode: embeddedParams?.mode || 'standalone',
+        isCloseSale,
+        customerMode,
         customerId: resolvedCustomerId,
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
-        prescriptionId: resolvedRxId,
-        prescriptionSummary: rxSummary.slice(0, 200),
+        customerBirthDate: qBirth.slice(0, 12),
+        customerConvenio: qConvenio.trim().slice(0, 60),
+        existingCustomerNeedsUpdate: Boolean(
+          customerMode === 'existing' && existingCustomerObj && existingCustomerNeedsUpdate
+        ),
+        existingCustomerFinalBirth: existingCustomerFinalBirth.slice(0, 12),
         isSolarNoRx,
+        includePrescription,
+        matchedSavedRxId: matchedSavedRx?.id.slice(0, 128),
+        createdNewRxForExisting,
+        ...(shouldPersistRx
+          ? {
+              prescriptionData: {
+                rxId: resolvedRxId,
+                origin,
+                professionalName: profName.trim().slice(0, 80),
+                professionalCrm: profCrm.trim().slice(0, 30),
+                examDate: examDate.slice(0, 12),
+                expiryDate: addDaysToISO(examDate, 365).slice(0, 12),
+                lensType,
+                odEsf: odEsf.trim().slice(0, 12) || '0,00',
+                odCil: odCil.trim().slice(0, 12) || '0,00',
+                odEixo: odEixo.trim().slice(0, 8),
+                odAdd: odAdd.trim().slice(0, 12),
+                odDnp: odDnp.trim().slice(0, 12),
+                odAltura: odAltura.trim().slice(0, 12),
+                oeEsf: oeEsf.trim().slice(0, 12) || '0,00',
+                oeCil: oeCil.trim().slice(0, 12) || '0,00',
+                oeEixo: oeEixo.trim().slice(0, 8),
+                oeAdd: oeAdd.trim().slice(0, 12),
+                oeDnp: oeDnp.trim().slice(0, 12),
+                oeAltura: oeAltura.trim().slice(0, 12),
+                prisma: prisma.trim().slice(0, 24),
+                medidaAro: medidaAro.trim().slice(0, 24),
+                notes: extraDetails.trim().slice(0, 400),
+              },
+            }
+          : {}),
+        orderId: osId,
+        orderNumber,
         isCustomerFrame,
         frameDamageChecklist: isCustomerFrame ? combinedDamageChecklist : '',
         sellerId: (effectiveSeller?.id || '').slice(0, 128),
         sellerName: (effectiveSeller?.name || '').slice(0, 80),
-        assemblerName: assemblyType === 'montagem_propria' ? 'Oficina Própria' : '',
         frameDescription: frameDescription.trim().slice(0, 120),
         frameProductId: isCustomerFrame ? '' : frameProductId.slice(0, 128),
-        frameReserved: isCloseSale ? false : shouldReserveFrame,
+        shouldReserveFrame,
+        ...(selectedFrameProduct
+          ? {
+              frameProductSnapshot: {
+                id: selectedFrameProduct.id,
+                ownerId: selectedFrameProduct.ownerId,
+                barcode: selectedFrameProduct.barcode,
+                sku: selectedFrameProduct.sku,
+                name: selectedFrameProduct.name,
+                category: selectedFrameProduct.category,
+                storeId: selectedFrameProduct.storeId,
+                costPrice: selectedFrameProduct.costPrice,
+                salePrice: selectedFrameProduct.salePrice,
+                stockQty: selectedFrameProduct.stockQty,
+                reservedQty: selectedFrameProduct.reservedQty,
+                minStock: selectedFrameProduct.minStock,
+                hasTimestamps: Boolean(
+                  selectedFrameProduct.createdAt && selectedFrameProduct.updatedAt
+                ),
+              },
+            }
+          : {}),
         lensDescription: lensDescription.trim().slice(0, 160),
         treatments: combinedTreatments || 'Sem tratamento',
         assemblyType,
         labName: labName.trim().slice(0, 80),
         labOrderCode: labOrderCode.trim().slice(0, 40),
         dueDate: effectiveDueDate,
-        status: resolvedOsStatus,
-        stageHistory: appendStageHistory(undefined, {
-          stage: resolvedOsStatus,
-          at: `${todayISO()} ${nowTimeBR()}`,
-          by: effectiveSeller?.name || activeOperator?.name || 'Balcão',
-          ...(isCloseSale ? { note: `Fechamento PDV (${saleNumber})` } : {}),
-        }),
-        totalAmount: effectiveOsNetTotal,
-        discountAmount: osDiscountShare,
+        initialStatus: effectiveStatus,
+        resolvedOsStatus,
+        stageHistory,
+        osNetTotal: effectiveOsNetTotal,
+        osDiscountShare,
         discountPercent: Number(
           Math.min(100, Math.max(0, effectiveDiscountCheck.percent || 0)).toFixed(2)
         ),
@@ -1051,74 +1119,35 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           : effectiveDeposit,
         paymentMethod: effectivePaymentMethod,
         installmentsCount: normalizedInstallments,
-        paymentRecorded: isCloseSale,
-        ...(isCloseSale ? { paidSaleId: saleId } : {}),
-        stockDeducted: isCloseSale,
-        commissionRecorded: isCloseSale,
-        whatsappNotified: false,
         notes: effectiveOrderNotes,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        ...(salePayloadInput ? { sale: salePayloadInput } : {}),
       };
 
-      const osPath = `shops/${shop.id}/serviceOrders/${osId}`;
-      batchOps.push({ operation: 'create', collection: 'serviceOrders', path: osPath });
-      batch.set(doc(db, 'shops', shop.id, 'serviceOrders', osId), osPayload);
-      await batch.commit();
+      const res = await getOpticalRepository().saveOrderTransaction(txInput, {
+        operationLabel: isCloseSale
+          ? `Venda ${saleNumber} + ${orderNumber} (${resolvedCustomerName})`
+          : `${orderNumber} (${resolvedCustomerName})`,
+      });
 
-      // Atualizações secundárias não bloqueantes para que registros legados nunca impeçam salvar a O.S.
-      if (
-        customerMode === 'existing' &&
-        existingCustomerObj &&
-        (createdNewRxForExisting || existingCustomerNeedsUpdate)
-      ) {
-        const custPatch: Record<string, unknown> = {
-          updatedAt: serverTimestamp(),
-        };
-        if (createdNewRxForExisting) {
-          custPatch.lastExamDate = examDate.slice(0, 12);
+      if (!res.ok || !res.data) {
+        sendToPOSAfterSaveRef.current = false;
+        const msg = res.errorMessage || 'Falha ao salvar a O.S. no banco de dados.';
+        setError(msg);
+        setFailedStage(res.failedStage || '');
+        if (res.queuedOperation) {
+          setLastQueuedOpId(res.queuedOperation.id);
         }
-        if (existingCustomerNeedsUpdate) {
-          custPatch.phone = resolvedCustomerPhone;
-          custPatch.birthDate = existingCustomerFinalBirth.slice(0, 12);
-        }
-        updateDoc(
-          doc(db, 'shops', shop.id, 'customers', resolvedCustomerId),
-          custPatch
-        ).catch((secErr) =>
-          logFirestoreError(
-            secErr,
-            OperationType.UPDATE,
-            `shops/${shop.id}/customers/${resolvedCustomerId}`
-          )
-        );
+        notify(msg, 'error');
+        return;
       }
 
-      if (!isCloseSale && shouldReserveFrame && !isValidStockFrameDoc && selectedFrameProduct) {
-        updateDoc(doc(db, 'shops', shop.id, 'products', selectedFrameProduct.id), {
-          reservedQty: (selectedFrameProduct.reservedQty || 0) + 1,
-          updatedAt: serverTimestamp(),
-        }).catch((secErr) =>
-          logFirestoreError(
-            secErr,
-            OperationType.UPDATE,
-            `shops/${shop.id}/products/${selectedFrameProduct.id}`
-          )
-        );
+      if (lastQueuedOpId) {
+        removeQueuedOperation(lastQueuedOpId);
+        setLastQueuedOpId(null);
       }
-
-      for (const fallbackUpd of nonBatchProductUpdates) {
-        updateDoc(doc(db, 'shops', shop.id, 'products', fallbackUpd.id), {
-          stockQty: fallbackUpd.stockQty,
-          updatedAt: serverTimestamp(),
-        }).catch((secErr) =>
-          logFirestoreError(
-            secErr,
-            OperationType.UPDATE,
-            `shops/${shop.id}/products/${fallbackUpd.id}`
-          )
-        );
-      }
+      draftStorage.clear(draftScopeKey);
+      setRestoredDraftAt('');
+      setLastDraftSavedAt('');
 
       if (
         effectiveManagerOverride &&
@@ -1133,10 +1162,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         });
       }
 
-      const createdOrder: ServiceOrder = {
-        id: osId,
-        ...(osPayload as unknown as Omit<ServiceOrder, 'id'>),
-      };
+      const createdOrder = res.data.order;
+      const createdSaleObj = res.data.sale;
 
       const resetOrderFormFields = () => {
         setFrameProductId('');
@@ -1196,33 +1223,6 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         }
       }
       onCreated(createdOrder);
-    } catch (err) {
-      sendToPOSAfterSaveRef.current = false;
-      const friendly = getFriendlyFirestoreError(err);
-      setError(friendly);
-      notify(friendly, 'error');
-      const collectionsSummary = Array.from(new Set(batchOps.map((b) => b.collection))).join(', ');
-      logFirestoreError(
-        err,
-        OperationType.WRITE,
-        collectionsSummary
-          ? `shops/${shop.id}/[${collectionsSummary}]`
-          : `shops/${shop.id}/serviceOrders`,
-        {
-          batchOperations: batchOps,
-          payloadSummary: {
-            mode: embeddedParams?.mode || 'standalone',
-            isCloseSale,
-            paymentMethod: effectivePaymentMethod,
-            installmentsCount: effectiveInstallmentsCount,
-            isSolarNoRx,
-            isCustomerFrame,
-            fiscalType: embeddedParams?.fiscalType || 'none',
-            hasOpenCashRegister: Boolean(embeddedParams?.openCashRegister),
-            extraCartItemsCount: extraCartItems.length,
-          },
-        }
-      );
     } finally {
       submitLockRef.current = false;
       setSaving(false);
@@ -1317,12 +1317,106 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         </div>
       )}
 
+      {(restoredDraftAt || lastDraftSavedAt) && (
+        <div className="px-3.5 py-2 rounded-lg tech-inset border border-[#D4AF37]/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-slate-300 font-mono tabular-nums">
+            <Clock className="w-3.5 h-3.5 text-[#F5C451] shrink-0" />
+            <span>
+              {restoredDraftAt
+                ? `Rascunho restaurado · ${restoredDraftAt}`
+                : `Rascunho salvo · ${lastDraftSavedAt}`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              draftStorage.clear(draftScopeKey);
+              setRestoredDraftAt('');
+              setLastDraftSavedAt('');
+              setFrameProductId('');
+              setIsCustomerFrame(false);
+              setSelectedDamageFlags([]);
+              setDamageNotes('');
+              setFrameDescription('');
+              setLensDescription('');
+              setTotalAmount('0');
+              setDiscountAmount('0');
+              setDepositAmount('0');
+              setOrderNotes('');
+            }}
+            className="text-xs text-slate-400 hover:text-rose-300 cursor-pointer"
+          >
+            Descartar rascunho
+          </button>
+        </div>
+      )}
+
+      {keptInQueueBanner && (
+        <div className="px-3.5 py-2 rounded-lg bg-amber-500/12 border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">
+          <span>
+            Pedido preservado na fila local de sincronização. Reenvie na Área do Gerente quando a conexão estiver estável.
+          </span>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
-          className="bg-rose-500/12 border border-rose-500/35 text-rose-200 text-sm rounded-lg px-4 py-2.5"
+          className="bg-rose-500/12 border border-rose-500/35 text-rose-200 text-xs sm:text-sm rounded-lg px-4 py-3 space-y-2"
         >
-          {error}
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-1">
+              <p className="font-semibold">{error}</p>
+              {failedStage && (
+                <p className="font-mono text-[11px] text-amber-300">
+                  Etapa da falha: {failedStage}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {lastQueuedOpId && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={retryingQueued || saving}
+                onClick={async () => {
+                  setRetryingQueued(true);
+                  try {
+                    const res = await getOpticalRepository().retryQueuedOperation(lastQueuedOpId);
+                    if (res.ok) {
+                      setLastQueuedOpId(null);
+                      setError('');
+                      setFailedStage('');
+                      draftStorage.clear(draftScopeKey);
+                      setRestoredDraftAt('');
+                      setLastDraftSavedAt('');
+                      notify('Operação sincronizada com sucesso!');
+                    } else {
+                      setError(res.errorMessage || 'Ainda não foi possível sincronizar.');
+                      setFailedStage(res.failedStage || failedStage);
+                    }
+                  } finally {
+                    setRetryingQueued(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F5C451]/18 hover:bg-[#F5C451]/28 text-[#FFF1A8] border border-[#D4AF37]/45 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${retryingQueued ? 'animate-spin' : ''}`} />
+                <span>{retryingQueued ? 'Reenviando...' : 'Tentar novamente'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setKeptInQueueBanner(true);
+                }}
+                className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/15 rounded-lg text-xs cursor-pointer"
+              >
+                Manter na fila para depois
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1558,8 +1652,11 @@ export const NewOrderWorkbench: React.FC<Props> = ({
               </div>
             ) : (
               <div className="space-y-2.5">
-                <div className="grid sm:grid-cols-12 gap-2.5">
+                <div className="grid sm:grid-cols-12 gap-2.5 items-end">
                   <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                      Nome completo *
+                    </label>
                     <input
                       required
                       maxLength={100}
@@ -1571,17 +1668,23 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                     />
                   </div>
                   <div className="sm:col-span-4">
+                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                      WhatsApp com DDD *
+                    </label>
                     <input
                       required
                       maxLength={24}
                       value={qPhone}
                       onChange={(e) => setQPhone(e.target.value)}
-                      placeholder="WhatsApp com DDD *"
+                      placeholder="(11) 99999-0000"
                       aria-label="WhatsApp do cliente"
                       className={`${inputClass} font-mono`}
                     />
                   </div>
                   <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                      Data de nascimento *
+                    </label>
                     <input
                       type="date"
                       required

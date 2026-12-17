@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, Users, MessageCircle, Plus, Check, Pencil, Trash2, X } from 'lucide-react';
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { Building2, Users, MessageCircle, Plus, Check, Pencil, Trash2, X, ShieldCheck } from 'lucide-react';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
+import { getOpticalRepository } from '../repositories/localAndPostgresRepositories';
 import { useToast } from '../lib/toast';
 import {
   ROLE_LABELS,
@@ -17,9 +18,10 @@ interface Props {
   shop: Shop;
   stores: StoreUnit[];
   staff: StaffMember[];
+  onOpenManagerPortal?: () => void;
 }
 
-export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
+export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff, onOpenManagerPortal }) => {
   const { notify } = useToast();
   const [shopName, setShopName] = useState(shop.name);
   const [cnpj, setCnpj] = useState(shop.cnpj || '');
@@ -94,24 +96,26 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
       return;
     }
     const storeId = makeSafeId('store');
-    try {
-      await setDoc(doc(db, 'shops', shop.id, 'stores', storeId), {
-        ownerId: uid,
+    const res = await getOpticalRepository().mutateStore({
+      uid,
+      shopId: shop.id,
+      action: 'create',
+      storeId,
+      data: {
         name: newStoreName.trim().slice(0, 80),
         city: newStoreCity.trim().slice(0, 80),
         address: newStoreAddress.trim().slice(0, 160),
         phone: '',
         isMatrix: stores.length === 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      },
+    });
+    if (res.ok) {
       notify('Unidade adicionada!');
       setNewStoreName('');
       setNewStoreCity('');
       setNewStoreAddress('');
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/stores`);
+    } else {
+      notify(res.errorMessage || 'Erro ao adicionar unidade.', 'error');
     }
   };
 
@@ -131,22 +135,26 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
     const staffId = makeSafeId('staff');
     setSavingStaff(true);
     try {
-      await setDoc(doc(db, 'shops', shop.id, 'staff', staffId), {
-        ownerId: uid,
-        name: newStaffName.trim().slice(0, 80),
-        role: newStaffRole,
-        storeId: resolvedStoreId,
-        commissionRate: parsedRate,
-        active: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const res = await getOpticalRepository().mutateStaff({
+        uid,
+        shopId: shop.id,
+        action: 'create',
+        staffId,
+        data: {
+          name: newStaffName.trim().slice(0, 80),
+          role: newStaffRole,
+          storeId: resolvedStoreId,
+          commissionRate: parsedRate,
+          active: true,
+        },
       });
-      notify(`Colaborador "${newStaffName.trim()}" adicionado!`);
-      setNewStaffName('');
-      setNewStaffComm('5');
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/staff`);
+      if (res.ok) {
+        notify(`Colaborador "${newStaffName.trim()}" adicionado!`);
+        setNewStaffName('');
+        setNewStaffComm('5');
+      } else {
+        notify(res.errorMessage || 'Erro ao adicionar colaborador.', 'error');
+      }
     } finally {
       setSavingStaff(false);
     }
@@ -174,44 +182,58 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
     const resolvedStoreId = (editStaffStore || stores[0]?.id || 'store_matriz').slice(0, 128);
     setSavingStaff(true);
     try {
-      await updateDoc(doc(db, 'shops', shop.id, 'staff', member.id), {
-        name: editStaffName.trim().slice(0, 80),
-        role: editStaffRole,
-        storeId: resolvedStoreId,
-        commissionRate: parsedRate,
-        updatedAt: serverTimestamp(),
+      const res = await getOpticalRepository().mutateStaff({
+        uid,
+        shopId: shop.id,
+        action: 'update',
+        staffId: member.id,
+        data: {
+          name: editStaffName.trim().slice(0, 80),
+          role: editStaffRole,
+          storeId: resolvedStoreId,
+          commissionRate: parsedRate,
+        },
       });
-      notify(`Dados de "${editStaffName.trim()}" atualizados!`);
-      setEditingStaffId(null);
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/staff/${member.id}`);
+      if (res.ok) {
+        notify(`Dados de "${editStaffName.trim()}" atualizados!`);
+        setEditingStaffId(null);
+      } else {
+        notify(res.errorMessage || 'Erro ao atualizar colaborador.', 'error');
+      }
     } finally {
       setSavingStaff(false);
     }
   };
 
   const handleDeleteStaff = async (member: StaffMember) => {
-    try {
-      await deleteDoc(doc(db, 'shops', shop.id, 'staff', member.id));
+    const res = await getOpticalRepository().mutateStaff({
+      uid,
+      shopId: shop.id,
+      action: 'delete',
+      staffId: member.id,
+    });
+    if (res.ok) {
       notify(`Colaborador "${member.name}" removido.`, 'info');
       setConfirmDeleteStaffId(null);
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.DELETE, `shops/${shop.id}/staff/${member.id}`);
+    } else {
+      notify(res.errorMessage || 'Erro ao remover colaborador.', 'error');
     }
   };
 
   const toggleStaffActive = async (member: StaffMember) => {
-    try {
-      await updateDoc(doc(db, 'shops', shop.id, 'staff', member.id), {
+    const res = await getOpticalRepository().mutateStaff({
+      uid,
+      shopId: shop.id,
+      action: 'update',
+      staffId: member.id,
+      data: {
         active: !member.active,
-        updatedAt: serverTimestamp(),
-      });
+      },
+    });
+    if (res.ok) {
       notify(member.active ? 'Colaborador inativado.' : 'Colaborador reativado.', 'info');
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/staff/${member.id}`);
+    } else {
+      notify(res.errorMessage || 'Erro ao atualizar status.', 'error');
     }
   };
 
@@ -220,13 +242,25 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
 
   return (
     <div className="space-y-6 ideal-pop">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-white">
-          Lojas, Equipe e Configurações
-        </h1>
-        <p className="text-sm text-slate-400">
-          Gerencie unidade, funções dos colaboradores, comissões e mensagens de WhatsApp.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">
+            Lojas, Equipe e Configurações
+          </h1>
+          <p className="text-sm text-slate-400">
+            Gerencie unidade, funções dos colaboradores, comissões e mensagens de WhatsApp.
+          </p>
+        </div>
+        {onOpenManagerPortal && (
+          <button
+            type="button"
+            onClick={onOpenManagerPortal}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold tech-surface border border-[#D4AF37]/35 text-[#F5C451] hover:border-[#F5C451] rounded-lg cursor-pointer whitespace-nowrap"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Área do Gerente e Backup</span>
+          </button>
+        )}
       </div>
 
       {/* Dados da Ótica & Modelos WhatsApp */}

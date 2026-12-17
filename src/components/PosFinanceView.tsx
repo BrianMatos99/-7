@@ -32,6 +32,9 @@ import {
   ShoppingCart,
   RotateCcw,
   Wallet,
+  Clock,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import {
   deleteDoc,
@@ -42,13 +45,21 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
-  BatchOperationDebugInfo,
   db,
   getFriendlyFirestoreError,
   logFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import {
+  draftStorage,
+  formatShortTimeFromISO,
+  removeQueuedOperation,
+  useSyncQueueState,
+} from '../lib/syncQueue';
+import { getOpticalRepository } from '../repositories/localAndPostgresRepositories';
+import type { CloseSaleTransactionInput } from '../repositories/opticalRepository';
 import { useToast } from '../lib/toast';
+import { downloadPrintableHtml, triggerSmartPrint } from '../lib/printHelper';
 import { payableSchema, validateDiscountByRole } from '../lib/validation';
 import { BRAND_LOGO_URL } from '../App';
 import { CustomerDossierPanel } from './CustomerDossierPanel';
@@ -72,7 +83,6 @@ import {
   Installment,
   PAYABLE_CATEGORY_LABELS,
   PAYMENT_LABELS,
-  PRODUCT_IMAGE_MAP,
   PayableBill,
   PayableCategory,
   PaymentMethod,
@@ -100,6 +110,7 @@ import {
   isValidWhatsAppPhone,
   makeSafeId,
   nowTimeBR,
+  resolveProductImageSrc,
   todayISO,
 } from '../types/optical';
 
@@ -131,6 +142,7 @@ interface Props {
   prescriptions?: Prescription[];
   customerDocuments?: CustomerDocument[];
   products: Product[];
+  productMediaMap?: Record<string, string>;
   orders: ServiceOrder[];
   sales: Sale[];
   installments: Installment[];
@@ -199,6 +211,7 @@ export const PosFinanceView: React.FC<Props> = ({
   prescriptions = [],
   customerDocuments = [],
   products,
+  productMediaMap = {},
   orders,
   sales,
   installments,
@@ -220,6 +233,8 @@ export const PosFinanceView: React.FC<Props> = ({
   const { notify } = useToast();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const pdvBarcodeInputRef = useRef<HTMLInputElement>(null);
+  const receiptSheetRef = useRef<HTMLDivElement>(null);
+  const commissionSheetRef = useRef<HTMLDivElement>(null);
   const checkoutLockRef = useRef(false);
   const embeddedActionRef = useRef<
     ((params: EmbeddedOrderCheckoutParams) => Promise<void>) | null
@@ -287,6 +302,16 @@ export const PosFinanceView: React.FC<Props> = ({
   const [embeddedSaving, setEmbeddedSaving] = useState(false);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [chargeFullOrderAmount, setChargeFullOrderAmount] = useState(false);
+  const syncState = useSyncQueueState();
+  const pdvDraftKey = `pdv:${shop.id}`;
+  const pdvDraftLoadedRef = useRef(false);
+  const [pdvDraftSavedAt, setPdvDraftSavedAt] = useState('');
+  const [pdvDraftRestoredAt, setPdvDraftRestoredAt] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
+  const [checkoutFailedStage, setCheckoutFailedStage] = useState('');
+  const [checkoutQueuedOpId, setCheckoutQueuedOpId] = useState<string | null>(null);
+  const [retryingCheckoutOp, setRetryingCheckoutOp] = useState(false);
+  const [keptCheckoutInQueue, setKeptCheckoutInQueue] = useState(false);
   const [osDraft, setOsDraft] = useState<EmbeddedOrderDraft>({
     frameDescription: '',
     lensDescription: '',
@@ -359,6 +384,78 @@ export const PosFinanceView: React.FC<Props> = ({
     setLaunchMode(mode);
     onPdvModeChange?.(mode === 'nova_os' ? 'nova_os' : 'caixa');
   };
+
+  // Restauração automática de rascunho do Caixa (PDV)
+  useEffect(() => {
+    if (pdvDraftLoadedRef.current || prefillOS || prefillPromo) return;
+    pdvDraftLoadedRef.current = true;
+    const saved = draftStorage.load<Record<string, unknown>>(pdvDraftKey);
+    if (!saved || !saved.data) return;
+    const d = saved.data;
+    const hasCart = Array.isArray(d.cart) && d.cart.length > 0;
+    const hasOsInput = typeof d.osPriceInput === 'string' && Number(d.osPriceInput) > 0;
+    const hasNotes = typeof d.osNotes === 'string' && d.osNotes.trim().length > 0;
+    if (!hasCart && !hasOsInput && !hasNotes) return;
+
+    if (d.launchMode === 'nova_os' || d.launchMode === 'produtos' || d.launchMode === 'os_abertas') {
+      setLaunchMode(d.launchMode);
+    }
+    if (typeof d.customerId === 'string') setCustomerId(d.customerId);
+    if (Array.isArray(d.cart)) {
+      setCart(
+        d.cart.filter(
+          (i): i is CartItem =>
+            Boolean(i && typeof i === 'object' && typeof (i as CartItem).id === 'string')
+        )
+      );
+    }
+    if (typeof d.osPriceInput === 'string') setOsPriceInput(d.osPriceInput);
+    if (typeof d.osDepositInput === 'string') setOsDepositInput(d.osDepositInput);
+    if (typeof d.paymentMethod === 'string') setPaymentMethod(d.paymentMethod as PaymentMethod);
+    if (typeof d.installmentsCount === 'number') setInstallmentsCount(d.installmentsCount);
+    if (typeof d.discount === 'string') setDiscount(d.discount);
+    if (typeof d.fiscalType === 'string') setFiscalType(d.fiscalType as FiscalType);
+    if (typeof d.osNotes === 'string') setOsNotes(d.osNotes);
+
+    const shortTime = formatShortTimeFromISO(saved.savedAtISO);
+    setPdvDraftRestoredAt(shortTime);
+    setPdvDraftSavedAt(shortTime);
+  }, [pdvDraftKey, prefillOS, prefillPromo]);
+
+  // Auto-save debounced (~400ms) do estado do Caixa (PDV)
+  useEffect(() => {
+    const hasContent =
+      cart.length > 0 || Number(osPriceInput) > 0 || osNotes.trim().length > 0;
+    if (!hasContent) return;
+    const timer = window.setTimeout(() => {
+      const iso = draftStorage.save(pdvDraftKey, {
+        launchMode,
+        customerId,
+        cart,
+        osPriceInput,
+        osDepositInput,
+        paymentMethod,
+        installmentsCount,
+        discount,
+        fiscalType,
+        osNotes,
+      });
+      setPdvDraftSavedAt(formatShortTimeFromISO(iso));
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    pdvDraftKey,
+    launchMode,
+    customerId,
+    cart,
+    osPriceInput,
+    osDepositInput,
+    paymentMethod,
+    installmentsCount,
+    discount,
+    fiscalType,
+    osNotes,
+  ]);
 
   useEffect(() => {
     if (subTab === 'bip') {
@@ -1083,24 +1180,66 @@ export const PosFinanceView: React.FC<Props> = ({
       ? Math.max(1, Math.min(12, installmentsCount))
       : 1;
 
-    const batchOps: BatchOperationDebugInfo[] = [];
+    const batchProductSnapshots: CloseSaleTransactionInput['productSnapshots'] = {};
+    const snapProd = (prod: Product) => {
+      batchProductSnapshots[prod.id] = {
+        id: prod.id,
+        ownerId: prod.ownerId,
+        barcode: prod.barcode,
+        sku: prod.sku,
+        name: prod.name,
+        category: prod.category,
+        storeId: prod.storeId,
+        stockQty: prod.stockQty,
+        reservedQty: prod.reservedQty,
+        hasTimestamps: Boolean(prod.createdAt && prod.barcode && prod.sku && prod.storeId),
+      };
+    };
+    for (const item of cart) {
+      if (!item.productId) continue;
+      const prod = products.find((p) => p.id === item.productId);
+      if (prod && prod.category !== 'servico') snapProd(prod);
+    }
+    if (linkedOS?.frameProductId && !linkedOS.stockDeducted) {
+      const frameProd = products.find((p) => p.id === linkedOS.frameProductId);
+      if (frameProd && frameProd.category !== 'servico') snapProd(frameProd);
+    }
+
+    const installmentDueDates: string[] = [];
+    const installmentAmounts: number[] = [];
+    if (paymentMethod === 'crediario' || paymentMethod === 'boleto') {
+      const baseAmt = Number((finalTotal / count).toFixed(2));
+      for (let idx = 1; idx <= count; idx++) {
+        installmentDueDates.push(addDaysISO(idx * 30));
+        installmentAmounts.push(
+          idx === count ? Number((finalTotal - baseAmt * (count - 1)).toFixed(2)) : baseAmt
+        );
+      }
+    }
+
+    const itemsSummary = cart
+      .map((i) => `${i.qty}x ${i.name}`)
+      .join(' · ')
+      .slice(0, 400);
 
     checkoutLockRef.current = true;
     setSaving(true);
-    try {
-      const batch = writeBatch(db);
-      const itemsSummary = cart
-        .map((i) => `${i.qty}x ${i.name}`)
-        .join(' · ')
-        .slice(0, 400);
+    setCheckoutError('');
+    setCheckoutFailedStage('');
+    setKeptCheckoutInQueue(false);
 
-      const salePayload = {
-        ownerId: uid,
-        saleNumber,
+    try {
+      const txInput: CloseSaleTransactionInput = {
+        uid,
+        shopId: shop.id,
         storeId: defaultStoreId,
+        actorName: selectedSeller?.name || activeStaff?.name || 'Caixa',
+        actorRole: operatorRole,
+        saleId,
+        saleNumber,
         customerId: customer?.id || '',
         customerName: customerName.slice(0, 100),
-        serviceOrderId: selectedOSId,
+        customerPhone: (customer?.phone || '').slice(0, 24),
         sellerId: selectedSeller?.id || '',
         sellerName: (selectedSeller?.name || 'Balcão').slice(0, 80),
         commissionRate,
@@ -1109,150 +1248,68 @@ export const PosFinanceView: React.FC<Props> = ({
         installmentsCount: count,
         totalAmount: finalTotal,
         discountAmount: discountValue,
-        fiscalStatus: fiscalType === 'nenhuma' ? 'nao_solicitada' : 'pendente',
         fiscalType,
-        fiscalNumber: '',
         itemsSummary,
-        status:
-          paymentMethod === 'crediario' || paymentMethod === 'boleto'
-            ? 'crediario'
-            : 'pago',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        cartItems: cart.map((i) => ({
+          id: i.id,
+          productId: i.productId,
+          name: i.name,
+          price: i.price,
+          qty: i.qty,
+        })),
+        productSnapshots: batchProductSnapshots,
+        ...(linkedOS
+          ? {
+              linkedOS: {
+                id: linkedOS.id,
+                orderNumber: linkedOS.orderNumber,
+                totalAmount: linkedOS.totalAmount,
+                depositAmount: linkedOS.depositAmount,
+                status: linkedOS.status,
+                stageHistory: linkedOS.stageHistory,
+                frameProductId: linkedOS.frameProductId,
+                frameReserved: linkedOS.frameReserved,
+                stockDeducted: linkedOS.stockDeducted,
+              },
+            }
+          : {}),
+        ...(openCashRegister
+          ? {
+              openCashRegister: {
+                id: openCashRegister.id,
+                cashSalesTotal: openCashRegister.cashSalesTotal,
+                pixCardTotal: openCashRegister.pixCardTotal,
+              },
+            }
+          : {}),
+        installmentDueDates,
+        installmentAmounts,
       };
 
-      batchOps.push({
-        operation: 'create',
-        collection: 'sales',
-        path: `shops/${shop.id}/sales/${saleId}`,
-      });
-      batch.set(doc(db, 'shops', shop.id, 'sales', saleId), salePayload);
-
-      // Agrega baixas de estoque uma única vez e libera reserva da O.S. quando aplicável
-      const stockDeductionMap = new Map<string, number>();
-      for (const item of cart) {
-        if (!item.productId) continue;
-        const prod = products.find((p) => p.id === item.productId);
-        if (prod && prod.category !== 'servico') {
-          stockDeductionMap.set(prod.id, (stockDeductionMap.get(prod.id) || 0) + item.qty);
-        }
-      }
-
-      if (linkedOS?.frameProductId && !linkedOS.stockDeducted) {
-        const frameProd = products.find((p) => p.id === linkedOS.frameProductId);
-        if (frameProd && frameProd.category !== 'servico' && !stockDeductionMap.has(frameProd.id)) {
-          stockDeductionMap.set(frameProd.id, 1);
-        }
-      }
-
-      stockDeductionMap.forEach((qtyToDeduct, prodId) => {
-        const prod = products.find((p) => p.id === prodId);
-        if (!prod || !prod.createdAt || !prod.barcode || !prod.sku || !prod.storeId) return;
-        const releaseReserved =
-          linkedOS?.frameProductId === prod.id && linkedOS.frameReserved ? 1 : 0;
-        batchOps.push({
-          operation: 'update',
-          collection: 'products',
-          path: `shops/${shop.id}/products/${prod.id}`,
-        });
-        if (releaseReserved > 0) {
-          batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
-            stockQty: Math.max(0, prod.stockQty - qtyToDeduct),
-            reservedQty: Math.max(0, (prod.reservedQty || 0) - releaseReserved),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
-            stockQty: Math.max(0, prod.stockQty - qtyToDeduct),
-            updatedAt: serverTimestamp(),
-          });
-        }
+      const res = await getOpticalRepository().closeSaleTransaction(txInput, {
+        operationLabel: linkedOS
+          ? `Venda ${saleNumber} · ${linkedOS.orderNumber} (${customerName})`
+          : `Venda ${saleNumber} (${customerName})`,
       });
 
-      // Atualiza O.S. vinculada de forma atômica
-      if (linkedOS) {
-        const nextOrderStatus =
-          linkedOS.status === 'orcamento' ||
-          linkedOS.status === 'aprovado' ||
-          linkedOS.status === 'laboratorio' ||
-          linkedOS.status === 'lente_chegou'
-            ? 'montagem'
-            : linkedOS.status;
-        batchOps.push({
-          operation: 'update',
-          collection: 'serviceOrders',
-          path: `shops/${shop.id}/serviceOrders/${linkedOS.id}`,
-        });
-        batch.update(doc(db, 'shops', shop.id, 'serviceOrders', linkedOS.id), {
-          depositAmount: Math.min(linkedOS.totalAmount, linkedOS.depositAmount + finalTotal),
-          paymentRecorded: true,
-          paidSaleId: saleId,
-          stockDeducted: true,
-          commissionRecorded: true,
-          status: nextOrderStatus,
-          stageHistory: appendStageHistory(linkedOS.stageHistory, {
-            stage: nextOrderStatus,
-            at: `${todayISO()} ${nowTimeBR()}`,
-            by: selectedSeller?.name || activeStaff?.name || 'Caixa',
-            note: `Recebimento PDV (${saleNumber})`,
-          }),
-          frameReserved: false,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      // Atualiza sessão de caixa aberta
-      if (openCashRegister) {
-        const isCash = paymentMethod === 'dinheiro';
-        batchOps.push({
-          operation: 'update',
-          collection: 'cashRegisters',
-          path: `shops/${shop.id}/cashRegisters/${openCashRegister.id}`,
-        });
-        batch.update(doc(db, 'shops', shop.id, 'cashRegisters', openCashRegister.id), {
-          cashSalesTotal:
-            (Number(openCashRegister.cashSalesTotal) || 0) + (isCash ? finalTotal : 0),
-          pixCardTotal:
-            (Number(openCashRegister.pixCardTotal) || 0) + (!isCash ? finalTotal : 0),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      // Gera parcelas se for crediário próprio / carnê ou boleto
-      if (paymentMethod === 'crediario' || paymentMethod === 'boleto') {
-        const baseAmt = Number((finalTotal / count).toFixed(2));
-        for (let idx = 1; idx <= count; idx++) {
-          const instId = makeSafeId(`inst_${idx}`);
-          const amount =
-            idx === count
-              ? Number((finalTotal - baseAmt * (count - 1)).toFixed(2))
-              : baseAmt;
-          batchOps.push({
-            operation: 'create',
-            collection: 'installments',
-            path: `shops/${shop.id}/installments/${instId}`,
-          });
-          batch.set(doc(db, 'shops', shop.id, 'installments', instId), {
-            ownerId: uid,
-            saleId,
-            saleNumber,
-            customerId: customer?.id || '',
-            customerName: customerName.slice(0, 100),
-            customerPhone: (customer?.phone || '').slice(0, 24),
-            storeId: defaultStoreId,
-            installmentNumber: idx,
-            totalInstallments: count,
-            dueDate: addDaysISO(idx * 30),
-            amount,
-            status: 'aberto',
-            paidDate: '',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+      if (!res.ok || !res.data) {
+        const msg = res.errorMessage || 'Erro ao fechar venda no banco de dados.';
+        setCheckoutError(msg);
+        setCheckoutFailedStage(res.failedStage || '');
+        if (res.queuedOperation) {
+          setCheckoutQueuedOpId(res.queuedOperation.id);
         }
+        notify(msg, 'error');
+        return;
       }
 
-      await batch.commit();
+      if (checkoutQueuedOpId) {
+        removeQueuedOperation(checkoutQueuedOpId);
+        setCheckoutQueuedOpId(null);
+      }
+      draftStorage.clear(pdvDraftKey);
+      setPdvDraftRestoredAt('');
+      setPdvDraftSavedAt('');
 
       if (exceedsRoleLimit && managerDiscountOverride) {
         await onLogAudit?.({
@@ -1277,26 +1334,7 @@ export const PosFinanceView: React.FC<Props> = ({
           ? `Venda ${saleNumber} registrada e ${linkedOS.orderNumber} liberada para Em Montagem!`
           : `Venda ${saleNumber} registrada (${formatBRL(finalTotal)})!`
       );
-      setReceiptSale({ id: saleId, ...(salePayload as unknown as Omit<Sale, 'id'>) });
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      const collectionsSummary = Array.from(new Set(batchOps.map((b) => b.collection))).join(', ');
-      logFirestoreError(
-        error,
-        OperationType.WRITE,
-        collectionsSummary ? `shops/${shop.id}/[${collectionsSummary}]` : `shops/${shop.id}/sales`,
-        {
-          batchOperations: batchOps,
-          payloadSummary: {
-            paymentMethod,
-            installmentsCount: count,
-            fiscalType,
-            hasLinkedOS: Boolean(linkedOS),
-            hasOpenCashRegister: Boolean(openCashRegister),
-            cartItemsCount: cart.length,
-          },
-        }
-      );
+      setReceiptSale(res.data.sale);
     } finally {
       setSaving(false);
       checkoutLockRef.current = false;
@@ -1435,17 +1473,18 @@ export const PosFinanceView: React.FC<Props> = ({
       targetType || (sale.fiscalType === 'nfe' ? 'nfe' : 'nfce');
     const prefix = resolvedType === 'nfe' ? 'NF-e' : 'NFC-e';
     const docNum = `${prefix} ${String(Math.floor(100000 + Math.random() * 899999))}`;
-    try {
-      await updateDoc(doc(db, 'shops', shop.id, 'sales', sale.id), {
-        fiscalStatus: 'emitida',
-        fiscalType: resolvedType,
-        fiscalNumber: docNum,
-        updatedAt: serverTimestamp(),
-      });
+    const res = await getOpticalRepository().emitFiscal({
+      uid,
+      shopId: shop.id,
+      saleId: sale.id,
+      saleNumber: sale.saleNumber,
+      fiscalType: resolvedType,
+      fiscalNumber: docNum,
+    });
+    if (res.ok) {
       notify(`${docNum} emitida com sucesso!`);
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/sales/${sale.id}`);
+    } else {
+      notify(res.errorMessage || 'Erro ao emitir documento fiscal.', 'error');
     }
   };
 
@@ -1479,33 +1518,25 @@ export const PosFinanceView: React.FC<Props> = ({
     setSavingStaff(true);
     const rate = Math.max(0, Math.min(100, Number(sCommRate) || 0));
     try {
-      if (editingStaff) {
-        await updateDoc(doc(db, 'shops', shop.id, 'staff', editingStaff.id), {
+      const res = await getOpticalRepository().mutateStaff({
+        uid,
+        shopId: shop.id,
+        action: editingStaff ? 'update' : 'create',
+        staffId: editingStaff ? editingStaff.id : makeSafeId('staff'),
+        data: {
           name: sName.trim().slice(0, 80),
           role: sRole,
           storeId: sStoreId,
           commissionRate: rate,
           active: sActive,
-          updatedAt: serverTimestamp(),
-        });
+        },
+      });
+      if (res.ok) {
+        notify(editingStaff ? 'Dados do funcionário atualizados.' : 'Funcionário cadastrado!');
+        setShowStaffModal(false);
       } else {
-        const staffId = makeSafeId('staff');
-        await setDoc(doc(db, 'shops', shop.id, 'staff', staffId), {
-          ownerId: uid,
-          name: sName.trim().slice(0, 80),
-          role: sRole,
-          storeId: sStoreId,
-          commissionRate: rate,
-          active: sActive,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        notify(res.errorMessage || 'Erro ao salvar colaborador.', 'error');
       }
-      notify(editingStaff ? 'Dados do funcionário atualizados.' : 'Funcionário cadastrado!');
-      setShowStaffModal(false);
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/staff`);
     } finally {
       setSavingStaff(false);
     }
@@ -1514,15 +1545,19 @@ export const PosFinanceView: React.FC<Props> = ({
   const quickUpdateCommissionRate = async (member: StaffMember, nextRate: number) => {
     const safeRate = Math.max(0, Math.min(100, nextRate));
     if (safeRate === member.commissionRate) return;
-    try {
-      await updateDoc(doc(db, 'shops', shop.id, 'staff', member.id), {
+    const res = await getOpticalRepository().mutateStaff({
+      uid,
+      shopId: shop.id,
+      action: 'update',
+      staffId: member.id,
+      data: {
         commissionRate: safeRate,
-        updatedAt: serverTimestamp(),
-      });
+      },
+    });
+    if (res.ok) {
       notify(`Comissão de ${member.name} ajustada para ${safeRate}%.`, 'info');
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/staff/${member.id}`);
+    } else {
+      notify(res.errorMessage || 'Erro ao ajustar comissão.', 'error');
     }
   };
 
@@ -2076,7 +2111,7 @@ export const PosFinanceView: React.FC<Props> = ({
                   </div>
                 ) : (
                   scopedProducts.map((p) => {
-                    const imgSrc = p.imageKey ? PRODUCT_IMAGE_MAP[p.imageKey] : undefined;
+                    const imgSrc = resolveProductImageSrc(p, productMediaMap);
                     return (
                       <div
                         key={p.id}
@@ -2438,36 +2473,51 @@ export const PosFinanceView: React.FC<Props> = ({
                     noValidate
                     className="tech-inset border border-[#D4AF37]/25 rounded-lg p-3 space-y-2.5 ideal-pop"
                   >
-                    <div className="grid sm:grid-cols-12 gap-2">
-                      <input
-                        type="text"
-                        required
-                        maxLength={100}
-                        value={newCustName}
-                        onChange={(e) => setNewCustName(e.target.value)}
-                        placeholder="Nome completo *"
-                        aria-label="Nome completo do cliente"
-                        className="sm:col-span-5 px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                      />
-                      <input
-                        type="text"
-                        required
-                        maxLength={24}
-                        value={newCustPhone}
-                        onChange={(e) => setNewCustPhone(e.target.value)}
-                        placeholder="WhatsApp com DDD *"
-                        aria-label="WhatsApp com DDD"
-                        className="sm:col-span-4 px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                      />
-                      <input
-                        type="date"
-                        required
-                        value={newCustBirth}
-                        onChange={(e) => setNewCustBirth(e.target.value)}
-                        aria-label="Data de nascimento"
-                        title="Data de nascimento *"
-                        className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                      />
+                    <div className="grid sm:grid-cols-12 gap-2 items-end">
+                      <div className="sm:col-span-5">
+                        <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                          Nome completo *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={100}
+                          value={newCustName}
+                          onChange={(e) => setNewCustName(e.target.value)}
+                          placeholder="Nome completo *"
+                          aria-label="Nome completo do cliente"
+                          className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                          WhatsApp com DDD *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={24}
+                          value={newCustPhone}
+                          onChange={(e) => setNewCustPhone(e.target.value)}
+                          placeholder="(11) 99999-0000"
+                          aria-label="WhatsApp com DDD"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                          Data de nascimento *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={newCustBirth}
+                          onChange={(e) => setNewCustBirth(e.target.value)}
+                          aria-label="Data de nascimento"
+                          title="Data de nascimento *"
+                          className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                        />
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <input
@@ -2818,8 +2868,24 @@ export const PosFinanceView: React.FC<Props> = ({
                     <h2 className="font-display text-base font-semibold text-white truncate">
                       Caixa (PDV)
                     </h2>
+                    <span
+                      className={`text-[10px] font-mono tabular-nums ${
+                        syncState.overallStatus === 'error'
+                          ? 'text-rose-300'
+                          : syncState.overallStatus === 'pending'
+                            ? 'text-amber-200'
+                            : 'text-emerald-300/80'
+                      }`}
+                    >
+                      ·{' '}
+                      {syncState.overallStatus === 'error'
+                        ? 'Erro fila'
+                        : syncState.overallStatus === 'pending'
+                          ? `${syncState.queue.length} pendente`
+                          : 'Sinc.'}
+                    </span>
                   </div>
-                  <span className="text-xs text-slate-300 truncate max-w-[55%]">
+                  <span className="text-xs text-slate-300 truncate max-w-[45%]">
                     {selectedCustomerObj ? (
                       <strong className="text-[#F5C451]">{selectedCustomerObj.name}</strong>
                     ) : (
@@ -2827,6 +2893,106 @@ export const PosFinanceView: React.FC<Props> = ({
                     )}
                   </span>
                 </div>
+
+                {(pdvDraftRestoredAt || pdvDraftSavedAt) && (
+                  <div className="px-2.5 py-1.5 rounded-lg tech-inset border border-[#D4AF37]/20 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 text-slate-300 font-mono tabular-nums">
+                      <Clock className="w-3 h-3 text-[#F5C451] shrink-0" />
+                      {pdvDraftRestoredAt
+                        ? `Caixa restaurado · ${pdvDraftRestoredAt}`
+                        : `Caixa salvo · ${pdvDraftSavedAt}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        draftStorage.clear(pdvDraftKey);
+                        setPdvDraftRestoredAt('');
+                        setPdvDraftSavedAt('');
+                        setCart([]);
+                        setSelectedOSId('');
+                        setDiscount('0');
+                        resetEmbeddedOsFields();
+                      }}
+                      className="text-slate-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      Descartar
+                    </button>
+                  </div>
+                )}
+
+                {keptCheckoutInQueue && (
+                  <div className="px-3 py-2 rounded-lg bg-amber-500/12 border border-amber-500/35 text-[11px] text-amber-200">
+                    Venda mantida na fila local para reenvio posterior na Área do Gerente.
+                  </div>
+                )}
+
+                {checkoutError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-lg bg-rose-500/12 border border-rose-500/40 text-xs text-rose-200 space-y-2"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <p className="font-semibold">{checkoutError}</p>
+                        {checkoutFailedStage && (
+                          <p className="font-mono text-[11px] text-amber-300">
+                            Etapa da falha: {checkoutFailedStage}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {checkoutQueuedOpId && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={retryingCheckoutOp || saving}
+                          onClick={async () => {
+                            setRetryingCheckoutOp(true);
+                            try {
+                              const res = await getOpticalRepository().retryQueuedOperation(
+                                checkoutQueuedOpId
+                              );
+                              if (res.ok) {
+                                setCheckoutQueuedOpId(null);
+                                setCheckoutError('');
+                                setCheckoutFailedStage('');
+                                draftStorage.clear(pdvDraftKey);
+                                setPdvDraftRestoredAt('');
+                                setPdvDraftSavedAt('');
+                                setCart([]);
+                                setSelectedOSId('');
+                                setDiscount('0');
+                                notify('Venda sincronizada com sucesso!');
+                              } else {
+                                setCheckoutError(res.errorMessage || 'Falha ao reenviar venda.');
+                                setCheckoutFailedStage(res.failedStage || checkoutFailedStage);
+                              }
+                            } finally {
+                              setRetryingCheckoutOp(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#F5C451]/18 hover:bg-[#F5C451]/28 text-[#FFF1A8] border border-[#D4AF37]/45 rounded text-[11px] font-semibold cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${retryingCheckoutOp ? 'animate-spin' : ''}`}
+                          />
+                          <span>{retryingCheckoutOp ? 'Reenviando...' : 'Tentar novamente'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckoutError('');
+                            setKeptCheckoutInQueue(true);
+                          }}
+                          className="px-2.5 py-1 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/15 rounded text-[11px] cursor-pointer"
+                        >
+                          Manter na fila para depois
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Bloco Unificado: O.S. (Valor, Entrada e Entrega) + Itens Avulsos */}
                 {isEmbeddedOsMode ? (
@@ -3410,7 +3576,7 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* ABA 2: FUNCIONÁRIOS E COMISSÕES POR VENDA */}
       {subTab === 'comissoes' && (
-        <div className="space-y-6 ideal-pop">
+        <div ref={commissionSheetRef} className="space-y-6 ideal-pop">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg">
@@ -3480,7 +3646,14 @@ export const PosFinanceView: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() =>
+                  triggerSmartPrint({
+                    element: commissionSheetRef.current,
+                    title: `Fechamento de Comissões — ${shop.name}`,
+                    filenameBase: `fechamento-comissoes-${todayISO()}`,
+                    onNotify: notify,
+                  })
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 tech-surface border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap ideal-pill-pop"
               >
                 <Printer className="w-3.5 h-3.5 text-[#F5C451]" />
@@ -4882,8 +5055,8 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* Modal Comprovante de Venda */}
       {receiptSale && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 print-sheet-overlay">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop print-sheet-card">
             <div className="flex items-center justify-between no-print">
               <h3 className="font-display text-lg font-bold text-white">
                 Comprovante — {receiptSale.saleNumber}
@@ -4897,7 +5070,10 @@ export const PosFinanceView: React.FC<Props> = ({
               </button>
             </div>
 
-            <div className="bg-white text-slate-900 border border-slate-300 rounded-lg p-4 space-y-2 text-xs">
+            <div
+              ref={receiptSheetRef}
+              className="bg-white text-slate-900 border border-slate-300 rounded-lg p-4 space-y-2 text-xs"
+            >
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                 <div className="flex items-center gap-2.5">
                   {!logoError ? (
@@ -4966,7 +5142,7 @@ export const PosFinanceView: React.FC<Props> = ({
               )}
             </div>
 
-            <div className="flex justify-end gap-2 no-print">
+            <div className="flex flex-wrap justify-end gap-2 no-print">
               <button
                 type="button"
                 onClick={() => setReceiptSale(null)}
@@ -4976,7 +5152,32 @@ export const PosFinanceView: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  const ok = downloadPrintableHtml({
+                    element: receiptSheetRef.current,
+                    title: `Comprovante ${receiptSale.saleNumber} — ${shop.name}`,
+                    filenameBase: `comprovante-${receiptSale.saleNumber}`,
+                    onNotify: notify,
+                  });
+                  if (ok) {
+                    notify(`Comprovante ${receiptSale.saleNumber} baixado em formato imprimível.`, 'success');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#F5C451]" />
+                <span>Baixar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    element: receiptSheetRef.current,
+                    title: `Comprovante ${receiptSale.saleNumber} — ${shop.name}`,
+                    filenameBase: `comprovante-${receiptSale.saleNumber}`,
+                    onNotify: notify,
+                  })
+                }
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer"
               >
                 <Printer className="w-4 h-4" />

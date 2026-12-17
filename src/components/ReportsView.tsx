@@ -1,5 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { BarChart3, Download, Printer } from 'lucide-react';
+import { triggerSmartPrint } from '../lib/printHelper';
+import { useToast } from '../lib/toast';
 import {
   CATEGORY_LABELS,
   Installment,
@@ -33,6 +35,8 @@ export const ReportsView: React.FC<Props> = ({
   installments,
   activeStoreId,
 }) => {
+  const { notify } = useToast();
+  const reportSheetRef = useRef<HTMLDivElement>(null);
   const scopedSales = useMemo(
     () =>
       sales.filter(
@@ -152,7 +156,7 @@ export const ReportsView: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-6 ideal-pop">
+    <div ref={reportSheetRef} className="space-y-6 ideal-pop">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 no-print">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">
@@ -174,7 +178,14 @@ export const ReportsView: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() =>
+              triggerSmartPrint({
+                element: reportSheetRef.current,
+                title: `Relatórios Gerenciais — ${shop.name}`,
+                filenameBase: `relatorio-${todayISO()}`,
+                onNotify: notify,
+              })
+            }
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
