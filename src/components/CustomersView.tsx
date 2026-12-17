@@ -23,7 +23,7 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { customerSchema, prescriptionSchema } from '../lib/validation';
 import { OpticalRxDiagram } from './OpticalRxDiagram';
@@ -300,7 +300,8 @@ export const CustomersView: React.FC<Props> = ({
       notify(editingCustomer ? 'Dados do cliente atualizados.' : 'Cliente cadastrado com sucesso!');
       setShowCustomerModal(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/customers`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/customers`);
     } finally {
       saveLockRef.current = false;
       setSaving(false);
@@ -365,11 +366,12 @@ export const CustomersView: React.FC<Props> = ({
       await updateDoc(doc(db, 'shops', shop.id, 'customers', selectedCustomer.id), {
         lastExamDate: rxExamDate.slice(0, 12),
         updatedAt: serverTimestamp(),
-      });
+      }).catch(() => undefined);
       notify('Receita oftalmológica registrada!');
       setShowRxModal(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/prescriptions`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/prescriptions`);
     } finally {
       saveLockRef.current = false;
       setSaving(false);
@@ -383,11 +385,17 @@ export const CustomersView: React.FC<Props> = ({
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    if (lines.length === 0) return;
+    if (lines.length === 0) {
+      notify('Cole ao menos uma linha no formato CSV.', 'error');
+      return;
+    }
 
     const startIdx = lines[0].toLowerCase().includes('nome') ? 1 : 0;
     const rows = lines.slice(startIdx, startIdx + 50);
-    if (rows.length === 0) return;
+    if (rows.length === 0) {
+      notify('Adicione os dados dos clientes abaixo do cabeçalho CSV.', 'error');
+      return;
+    }
 
     saveLockRef.current = true;
     setSaving(true);
@@ -434,7 +442,8 @@ export const CustomersView: React.FC<Props> = ({
       );
       setShowCsvModal(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/customers`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/customers`);
     } finally {
       saveLockRef.current = false;
       setSaving(false);
@@ -465,20 +474,20 @@ export const CustomersView: React.FC<Props> = ({
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
+          <h1 className="font-display text-2xl font-bold text-white">
             Clientes e Receitas
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-slate-400">
             Histórico de clientes, alergias/preferências, exames optométricos e lembretes de vencimento (12 meses).
           </p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => setShowCsvModal(true)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap ideal-pill-pop"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap ideal-pill-pop"
           >
-            <Upload className="w-4 h-4 text-amber-700" />
+            <Upload className="w-4 h-4 text-[#F5C451]" />
             <span>Importar CSV</span>
           </button>
           <button
@@ -495,17 +504,17 @@ export const CustomersView: React.FC<Props> = ({
       {/* Filtros e Busca */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por nome, telefone ou CPF..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+            className="w-full pl-9 pr-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg w-fit overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg w-fit overflow-x-auto">
           {[
             { id: 'all', label: `Todos (${customers.length})` },
             { id: 'birthday', label: `Aniversariantes (${birthdayCount})` },
@@ -517,8 +526,8 @@ export const CustomersView: React.FC<Props> = ({
               onClick={() => setFilterMode(tab.id as typeof filterMode)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md ideal-pill-pop whitespace-nowrap shrink-0 cursor-pointer ${
                 filterMode === tab.id
-                  ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  ? 'tech-nav-active font-semibold shadow-xs'
+                  : 'text-slate-300 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               {tab.label}
@@ -530,10 +539,10 @@ export const CustomersView: React.FC<Props> = ({
       {/* Layout Principal: Lista + Ficha do Cliente */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Tabela de Clientes */}
-        <div className="lg:col-span-6 tech-surface border border-slate-200 rounded-xl overflow-hidden">
+        <div className="lg:col-span-6 tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden">
           {filteredCustomers.length === 0 ? (
             <div className="p-10 text-center space-y-3">
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-slate-400">
                 Nenhum cliente encontrado para este filtro.
               </p>
               <button
@@ -547,14 +556,14 @@ export const CustomersView: React.FC<Props> = ({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
+                <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                   <tr>
-                    <th className="text-left font-semibold px-4 py-2.5">Cliente</th>
-                    <th className="text-left font-semibold px-4 py-2.5">WhatsApp</th>
-                    <th className="text-right font-semibold px-4 py-2.5">Último exame</th>
+                    <th className="text-left font-semibold px-4 py-2.5 whitespace-nowrap">Cliente</th>
+                    <th className="text-left font-semibold px-4 py-2.5 whitespace-nowrap">WhatsApp</th>
+                    <th className="text-right font-semibold px-4 py-2.5 whitespace-nowrap">Último exame</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-white/10">
                   {filteredCustomers.map((c) => {
                     const isSelected = c.id === selectedCustomer?.id;
                     const rxCount = prescriptions.filter((p) => p.customerId === c.id).length;
@@ -563,20 +572,20 @@ export const CustomersView: React.FC<Props> = ({
                         key={c.id}
                         onClick={() => setSelectedCustomerId(c.id)}
                         className={`cursor-pointer transition-colors ${
-                          isSelected ? 'bg-amber-50/80' : 'hover:bg-slate-50'
+                          isSelected ? 'bg-[#F5C451]/10' : 'hover:bg-white/[0.04]'
                         }`}
                       >
                         <td className="px-4 py-3">
-                          <p className="font-semibold text-slate-900">{c.name}</p>
-                          <p className="text-xs text-slate-500">
+                          <p className="font-semibold text-white">{c.name}</p>
+                          <p className="text-xs text-slate-400">
                             {rxCount} {rxCount === 1 ? 'receita' : 'receitas'}
                             {c.convenio ? ` · ${c.convenio}` : ''}
                           </p>
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums">
+                        <td className="px-4 py-3 font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap">
                           {c.phone}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 tabular-nums">
+                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
                           {formatDateBR(c.lastExamDate)}
                         </td>
                       </tr>
@@ -589,25 +598,25 @@ export const CustomersView: React.FC<Props> = ({
         </div>
 
         {/* Painel de Detalhes + Receitas */}
-        <div className="lg:col-span-6 tech-surface tech-reticle border border-slate-200 rounded-xl p-6 space-y-6">
+        <div className="lg:col-span-6 tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl p-6 space-y-6">
           {!selectedCustomer ? (
             <div className="py-12 text-center space-y-2">
-              <Eye className="w-8 h-8 text-amber-600/80 mx-auto" />
-              <p className="text-sm font-semibold text-slate-900">
+              <Eye className="w-8 h-8 text-[#F5C451]/80 mx-auto" />
+              <p className="text-sm font-semibold text-white">
                 Selecione um cliente na lista
               </p>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-400">
                 Visualize receitas oftalmológicas, alergias/preferências, medidas de DNP e envie lembretes via WhatsApp.
               </p>
             </div>
           ) : (
             <>
-              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div className="flex items-start justify-between gap-4 border-b border-[#D4AF37]/20 pb-4">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-[#090B0E]">
+                  <h2 className="font-display text-lg font-bold text-white">
                     {selectedCustomer.name}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-xs text-slate-400 mt-1">
                     {selectedCustomer.phone}
                     {selectedCustomer.cpf ? ` · CPF ${selectedCustomer.cpf}` : ''}
                     {selectedCustomer.rg ? ` · RG ${selectedCustomer.rg}` : ''}
@@ -616,31 +625,31 @@ export const CustomersView: React.FC<Props> = ({
                       : ''}
                   </p>
                   {selectedCustomer.address && (
-                    <p className="text-xs text-slate-700 mt-1">{selectedCustomer.address}</p>
+                    <p className="text-xs text-slate-300 mt-1">{selectedCustomer.address}</p>
                   )}
                   {(selectedCustomer.allergies || selectedCustomer.preferences) && (
                     <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
                       {selectedCustomer.allergies && (
-                        <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-medium">
+                        <span className="px-2 py-0.5 rounded bg-rose-500/12 text-rose-300 border border-rose-500/35 font-medium">
                           Alergias: {selectedCustomer.allergies}
                         </span>
                       )}
                       {selectedCustomer.preferences && (
-                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                        <span className="px-2 py-0.5 rounded bg-[#F5C451]/12 text-[#F5C451] border border-[#F5C451]/35 font-medium">
                           Pref.: {selectedCustomer.preferences}
                         </span>
                       )}
                     </div>
                   )}
                   {selectedCustomer.notes && (
-                    <p className="text-xs text-slate-700 mt-1">{selectedCustomer.notes}</p>
+                    <p className="text-xs text-slate-300 mt-1">{selectedCustomer.notes}</p>
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => openEditCustomer(selectedCustomer)}
-                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
+                    className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer ideal-pill-pop"
                   >
                     Editar
                   </button>
@@ -663,7 +672,7 @@ export const CustomersView: React.FC<Props> = ({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded-lg hover:bg-emerald-500/20 transition-colors"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
                   <span>WhatsApp Revisão Anual</span>
@@ -676,12 +685,12 @@ export const CustomersView: React.FC<Props> = ({
                       buildCustomerMessage(selectedCustomer, 'renewal')
                     )
                   }
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer"
                 >
                   {copiedKey === 'renewal' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5 text-slate-500" />
+                    <Copy className="w-3.5 h-3.5 text-slate-400" />
                   )}
                   <span>{copiedKey === 'renewal' ? 'Copiado' : 'Copiar texto'}</span>
                 </button>
@@ -692,9 +701,9 @@ export const CustomersView: React.FC<Props> = ({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] transition-colors"
                 >
-                  <MessageCircle className="w-3.5 h-3.5 text-amber-700" />
+                  <MessageCircle className="w-3.5 h-3.5 text-[#F5C451]" />
                   <span>Feliz Aniversário</span>
                 </a>
               </div>
@@ -702,13 +711,13 @@ export const CustomersView: React.FC<Props> = ({
               {/* Receitas */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display text-sm font-semibold text-[#090B0E]">
+                  <h3 className="font-display text-sm font-semibold text-white">
                     Receitas e Exames ({selectedCustomerRx.length})
                   </h3>
                   <button
                     type="button"
                     onClick={() => setShowRxModal(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#090B0E] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Nova Receita / Exame</span>
@@ -716,7 +725,7 @@ export const CustomersView: React.FC<Props> = ({
                 </div>
 
                 {selectedCustomerRx.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 border border-dashed border-slate-300 rounded-lg text-center">
+                  <p className="text-xs text-slate-400 py-4 border border-dashed border-[#D4AF37]/25 rounded-lg text-center">
                     Nenhuma receita registrada para este cliente.
                   </p>
                 ) : (
@@ -727,12 +736,12 @@ export const CustomersView: React.FC<Props> = ({
                         <div
                           key={rx.id}
                           className={`tech-inset border rounded-lg p-4 space-y-3 ${
-                            isExpired ? 'border-rose-300 bg-rose-50/30' : 'border-slate-200'
+                            isExpired ? 'border-rose-500/35 bg-rose-500/5' : 'border-[#D4AF37]/20'
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="text-slate-600">
-                              <span className="font-semibold text-slate-900">
+                            <div className="text-slate-400">
+                              <span className="font-semibold text-white">
                                 {LENS_TYPE_LABELS[rx.lensType]}
                               </span>
                               {' · '}
@@ -744,14 +753,14 @@ export const CustomersView: React.FC<Props> = ({
                               {rx.professionalName ? ` · ${rx.professionalName}` : ''}
                               {rx.professionalCrm ? ` (${rx.professionalCrm})` : ''}
                             </div>
-                            <span className="font-mono text-slate-500 tabular-nums">
+                            <span className="font-mono text-slate-400 tabular-nums">
                               {formatDateBR(rx.examDate)}
                               {rx.expiryDate ? ` → Val. ${formatDateBR(rx.expiryDate)}` : ''}
                             </span>
                           </div>
 
                           {isExpired && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-rose-500/12 border border-rose-500/35 text-xs text-rose-300">
                               <span className="inline-flex items-center gap-1.5 font-semibold">
                                 <AlertTriangle className="w-3.5 h-3.5" />
                                 Receita vencida (&gt;= 12 meses)
@@ -763,7 +772,7 @@ export const CustomersView: React.FC<Props> = ({
                                 )}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                                className="inline-flex items-center gap-1 font-semibold text-emerald-300 hover:underline"
                               >
                                 <MessageCircle className="w-3.5 h-3.5" />
                                 Convidar p/ revisão
@@ -774,7 +783,7 @@ export const CustomersView: React.FC<Props> = ({
                           <div className="overflow-x-auto">
                             <table className="w-full text-xs font-mono tabular-nums border-collapse">
                               <thead>
-                                <tr className="text-slate-500 border-b border-slate-200">
+                                <tr className="text-slate-400 border-b border-[#D4AF37]/20">
                                   <th className="text-left py-1.5 pr-2 font-sans font-semibold">Olho</th>
                                   <th className="text-right py-1.5 px-2">ESF</th>
                                   <th className="text-right py-1.5 px-2">CIL</th>
@@ -784,9 +793,9 @@ export const CustomersView: React.FC<Props> = ({
                                   <th className="text-right py-1.5 pl-2">ALT</th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-slate-200 text-slate-800">
+                              <tbody className="divide-y divide-white/10 text-slate-200">
                                 <tr>
-                                  <td className="py-1.5 pr-2 font-sans font-bold text-[#090B0E]">OD</td>
+                                  <td className="py-1.5 pr-2 font-sans font-bold text-[#F5C451]">OD</td>
                                   <td className="text-right py-1.5 px-2">{rx.odEsf}</td>
                                   <td className="text-right py-1.5 px-2">{rx.odCil}</td>
                                   <td className="text-right py-1.5 px-2">{rx.odEixo || '—'}</td>
@@ -798,7 +807,7 @@ export const CustomersView: React.FC<Props> = ({
                                   <td className="text-right py-1.5 pl-2">{rx.odAltura || '—'}</td>
                                 </tr>
                                 <tr>
-                                  <td className="py-1.5 pr-2 font-sans font-bold text-[#090B0E]">OE</td>
+                                  <td className="py-1.5 pr-2 font-sans font-bold text-[#F5C451]">OE</td>
                                   <td className="text-right py-1.5 px-2">{rx.oeEsf}</td>
                                   <td className="text-right py-1.5 px-2">{rx.oeCil}</td>
                                   <td className="text-right py-1.5 px-2">{rx.oeEixo || '—'}</td>
@@ -839,37 +848,37 @@ export const CustomersView: React.FC<Props> = ({
                           )}
 
                           {(rx.dpTotal || rx.prisma || rx.prismaBase || rx.medidaAro || rx.queixa || rx.fileName || rx.fileUrl) && (
-                            <div className="grid sm:grid-cols-2 gap-1.5 text-xs text-slate-700 tech-surface border border-slate-200 rounded-md p-2.5">
+                            <div className="grid sm:grid-cols-2 gap-1.5 text-xs text-slate-300 tech-surface border border-[#D4AF37]/20 rounded-md p-2.5">
                               {rx.dpTotal && (
                                 <p>
-                                  <span className="font-medium text-slate-500">DP Total:</span>{' '}
-                                  <span className="font-mono text-slate-900">{rx.dpTotal}</span>
+                                  <span className="font-medium text-slate-400">DP Total:</span>{' '}
+                                  <span className="font-mono text-white">{rx.dpTotal}</span>
                                 </p>
                               )}
                               {(rx.prisma || rx.prismaBase) && (
                                 <p>
-                                  <span className="font-medium text-slate-500">Prisma / Base:</span>{' '}
-                                  <span className="font-mono text-slate-900">
+                                  <span className="font-medium text-slate-400">Prisma / Base:</span>{' '}
+                                  <span className="font-mono text-white">
                                     {[rx.prisma, rx.prismaBase].filter(Boolean).join(' · ')}
                                   </span>
                                 </p>
                               )}
                               {rx.medidaAro && (
                                 <p>
-                                  <span className="font-medium text-slate-500">Aro / Ponte / Haste:</span>{' '}
-                                  <span className="font-mono text-slate-900">{rx.medidaAro}</span>
+                                  <span className="font-medium text-slate-400">Aro / Ponte / Haste:</span>{' '}
+                                  <span className="font-mono text-white">{rx.medidaAro}</span>
                                 </p>
                               )}
                               {rx.queixa && (
                                 <p>
-                                  <span className="font-medium text-slate-500">Queixa:</span>{' '}
-                                  <span className="text-slate-900">{rx.queixa}</span>
+                                  <span className="font-medium text-slate-400">Queixa:</span>{' '}
+                                  <span className="text-white">{rx.queixa}</span>
                                 </p>
                               )}
                               {(rx.fileName || rx.fileUrl) && (
                                 <p className="sm:col-span-2 flex items-center gap-1.5">
-                                  <Paperclip className="w-3 h-3 text-amber-700 shrink-0" />
-                                  <span className="font-mono text-slate-800 truncate">
+                                  <Paperclip className="w-3 h-3 text-[#F5C451] shrink-0" />
+                                  <span className="font-mono text-slate-200 truncate">
                                     {rx.fileName || 'Receita anexada'}
                                   </span>
                                   {rx.fileUrl && /^https?:\/\//i.test(rx.fileUrl) && (
@@ -877,7 +886,7 @@ export const CustomersView: React.FC<Props> = ({
                                       href={rx.fileUrl}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-amber-700 font-semibold hover:underline ml-1"
+                                      className="inline-flex items-center gap-1 text-[#F5C451] font-semibold hover:underline ml-1"
                                     >
                                       <ExternalLink className="w-3 h-3" />
                                       <span>Abrir</span>
@@ -889,7 +898,7 @@ export const CustomersView: React.FC<Props> = ({
                           )}
 
                           {rx.notes && (
-                            <p className="text-xs text-slate-500">{rx.notes}</p>
+                            <p className="text-xs text-slate-400">{rx.notes}</p>
                           )}
 
                           <div className="flex items-center justify-between gap-2">
@@ -898,7 +907,7 @@ export const CustomersView: React.FC<Props> = ({
                               onClick={() =>
                                 setExpandedDiagramRxId((curr) => (curr === rx.id ? null : rx.id))
                               }
-                              className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white cursor-pointer"
                             >
                               {expandedDiagramRxId === rx.id ? (
                                 <ChevronUp className="w-3.5 h-3.5" />
@@ -911,7 +920,7 @@ export const CustomersView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => onCreateOrderFromPrescription(selectedCustomer, rx)}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:text-[#090B0E] cursor-pointer"
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5C451] hover:text-white cursor-pointer"
                             >
                               <FileText className="w-3.5 h-3.5" />
                               <span>Gerar OS com esta receita</span>
@@ -945,24 +954,24 @@ export const CustomersView: React.FC<Props> = ({
 
       {/* Modal Cliente */}
       {showCustomerModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl max-w-lg w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 {editingCustomer ? 'Editar Cliente' : 'Novo Cliente'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowCustomerModal(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveCustomer} className="space-y-3">
+            <form onSubmit={handleSaveCustomer} noValidate className="space-y-3">
               <div className="grid sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Nome completo *
                   </label>
                   <input
@@ -971,11 +980,11 @@ export const CustomersView: React.FC<Props> = ({
                     maxLength={FIELD_LIMITS.customerName}
                     value={cName}
                     onChange={(e) => setCName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     WhatsApp / Telefone *
                   </label>
                   <input
@@ -985,31 +994,31 @@ export const CustomersView: React.FC<Props> = ({
                     value={cPhone}
                     onChange={(e) => setCPhone(e.target.value)}
                     placeholder="(11) 99999-0000"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">CPF</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">CPF</label>
                   <input
                     type="text"
                     maxLength={20}
                     value={cCpf}
                     onChange={(e) => setCCpf(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">RG</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">RG</label>
                   <input
                     type="text"
                     maxLength={FIELD_LIMITS.rg}
                     value={cRg}
                     onChange={(e) => setCRg(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Data de nascimento *
                   </label>
                   <input
@@ -1017,11 +1026,11 @@ export const CustomersView: React.FC<Props> = ({
                     required
                     value={cBirth}
                     onChange={(e) => setCBirth(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Convênio / Parceria
                   </label>
                   <input
@@ -1030,11 +1039,11 @@ export const CustomersView: React.FC<Props> = ({
                     value={cConvenio}
                     onChange={(e) => setCConvenio(e.target.value)}
                     placeholder="Opcional"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     E-mail
                   </label>
                   <input
@@ -1042,17 +1051,17 @@ export const CustomersView: React.FC<Props> = ({
                     maxLength={100}
                     value={cEmail}
                     onChange={(e) => setCEmail(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Unidade de atendimento
                   </label>
                   <select
                     value={cStoreId}
                     onChange={(e) => setCStoreId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {stores.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1062,7 +1071,7 @@ export const CustomersView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Alergias / Sensibilidades
                   </label>
                   <input
@@ -1071,11 +1080,11 @@ export const CustomersView: React.FC<Props> = ({
                     value={cAllergies}
                     onChange={(e) => setCAllergies(e.target.value)}
                     placeholder="Ex.: Níquel, látex..."
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Preferências de armação / lentes
                   </label>
                   <input
@@ -1084,11 +1093,11 @@ export const CustomersView: React.FC<Props> = ({
                     value={cPreferences}
                     onChange={(e) => setCPreferences(e.target.value)}
                     placeholder="Ex.: Armação leve em titânio, filtro azul..."
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Endereço completo
                   </label>
                   <input
@@ -1097,11 +1106,11 @@ export const CustomersView: React.FC<Props> = ({
                     value={cAddress}
                     onChange={(e) => setCAddress(e.target.value)}
                     placeholder="Rua, número, bairro e cidade"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Observações gerais
                   </label>
                   <textarea
@@ -1109,7 +1118,7 @@ export const CustomersView: React.FC<Props> = ({
                     maxLength={FIELD_LIMITS.notes}
                     value={cNotes}
                     onChange={(e) => setCNotes(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               </div>
@@ -1117,7 +1126,7 @@ export const CustomersView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowCustomerModal(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1136,44 +1145,44 @@ export const CustomersView: React.FC<Props> = ({
 
       {/* Modal Nova Receita */}
       {showRxModal && selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="tech-surface border border-slate-200 rounded-xl max-w-3xl w-full p-5 sm:p-6 space-y-4 my-8 shadow-2xl ideal-pop">
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="tech-surface border border-[#D4AF37]/20 rounded-xl max-w-3xl w-full p-5 sm:p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#D4AF37]/20">
               <div>
-                <h3 className="font-display text-base sm:text-lg font-bold text-[#090B0E]">
+                <h3 className="font-display text-base sm:text-lg font-bold text-white">
                   Registrar Receita
                 </h3>
-                <p className="text-xs text-slate-500">{selectedCustomer.name}</p>
+                <p className="text-xs text-slate-400">{selectedCustomer.name}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowRxModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/[0.06] cursor-pointer"
                 aria-label="Fechar modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSavePrescription} className="space-y-4">
+            <form onSubmit={handleSavePrescription} noValidate className="space-y-4">
               <div className="grid sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Origem</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Origem</label>
                   <select
                     value={rxOrigin}
                     onChange={(e) => setRxOrigin(e.target.value as PrescriptionOrigin)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     <option value="otica_optometrista">Exame na Ótica</option>
                     <option value="receita_externa">Receita Externa</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Tipo de lente</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Tipo de lente</label>
                   <select
                     value={rxLensType}
                     onChange={(e) => setRxLensType(e.target.value as LensType)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {Object.entries(LENS_TYPE_LABELS).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -1183,7 +1192,7 @@ export const CustomersView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Data do exame *
                   </label>
                   <input
@@ -1195,7 +1204,7 @@ export const CustomersView: React.FC<Props> = ({
                       setRxExamDate(val);
                       if (val) setRxExpiryDate(addDaysToISO(val, 365));
                     }}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               </div>
@@ -1240,7 +1249,7 @@ export const CustomersView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowRxExtras((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-amber-700 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-[#F5C451] cursor-pointer"
                 >
                   {showRxExtras ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -1253,13 +1262,13 @@ export const CustomersView: React.FC<Props> = ({
                       : 'DNP perto, Prisma/Base, Médico/CRM e foto/PDF da receita'}
                   </span>
                 </button>
-                <span className="text-xs text-slate-500">
-                  Validade (12m): <strong className="font-mono text-slate-800">{formatDateBR(rxExpiryDate)}</strong>
+                <span className="text-xs text-slate-400">
+                  Validade (12m): <strong className="font-mono text-white">{formatDateBR(rxExpiryDate)}</strong>
                 </span>
               </div>
 
               {showRxExtras && (
-                <div className="space-y-3 pt-3 border-t border-slate-200 ideal-pop">
+                <div className="space-y-3 pt-3 border-t border-[#D4AF37]/20 ideal-pop">
                   <div className="grid sm:grid-cols-3 gap-2.5">
                     <input
                       type="text"
@@ -1267,7 +1276,7 @@ export const CustomersView: React.FC<Props> = ({
                       value={odDnpPerto}
                       onChange={(e) => setOdDnpPerto(e.target.value)}
                       placeholder="OD DNP Perto (mm)"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       type="text"
@@ -1275,14 +1284,14 @@ export const CustomersView: React.FC<Props> = ({
                       value={oeDnpPerto}
                       onChange={(e) => setOeDnpPerto(e.target.value)}
                       placeholder="OE DNP Perto (mm)"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       maxLength={24}
                       value={prismaBase}
                       onChange={(e) => setPrismaBase(e.target.value)}
                       placeholder="Base do Prisma (ex.: Nasal/Temporal)"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       type="text"
@@ -1290,7 +1299,7 @@ export const CustomersView: React.FC<Props> = ({
                       value={rxProfName}
                       onChange={(e) => setRxProfName(e.target.value)}
                       placeholder="Nome do médico / optometrista"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       type="text"
@@ -1298,41 +1307,41 @@ export const CustomersView: React.FC<Props> = ({
                       value={rxProfCrm}
                       onChange={(e) => setRxProfCrm(e.target.value)}
                       placeholder="CRM / Registro"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       type="date"
                       value={rxExpiryDate}
                       onChange={(e) => setRxExpiryDate(e.target.value)}
                       aria-label="Data de validade"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       maxLength={16}
                       value={dpTotal}
                       onChange={(e) => setDpTotal(e.target.value)}
                       placeholder="DP Total (ex.: 63/61 mm)"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       maxLength={24}
                       value={prisma}
                       onChange={(e) => setPrisma(e.target.value)}
                       placeholder="Prisma (dioptria)"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       maxLength={24}
                       value={medidaAro}
                       onChange={(e) => setMedidaAro(e.target.value)}
                       placeholder="Aro-Ponte-Haste (52-18-140)"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                   </div>
                   <div className="grid sm:grid-cols-2 gap-2.5">
                     <div className="flex items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer shrink-0">
-                        <Paperclip className="w-3.5 h-3.5 text-amber-700" />
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer shrink-0">
+                        <Paperclip className="w-3.5 h-3.5 text-[#F5C451]" />
                         <span>Foto / PDF</span>
                         <input
                           type="file"
@@ -1350,7 +1359,7 @@ export const CustomersView: React.FC<Props> = ({
                         value={rxFileName}
                         onChange={(e) => setRxFileName(e.target.value)}
                         placeholder="Nome do arquivo da receita"
-                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                        className="w-full px-3 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                       />
                     </div>
                     <input
@@ -1359,7 +1368,7 @@ export const CustomersView: React.FC<Props> = ({
                       value={rxFileUrl}
                       onChange={(e) => setRxFileUrl(e.target.value)}
                       placeholder="URL externa da receita (Drive/Nuvem opcional)"
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                   </div>
                   <input
@@ -1367,7 +1376,7 @@ export const CustomersView: React.FC<Props> = ({
                     value={queixa}
                     onChange={(e) => setQueixa(e.target.value)}
                     placeholder="Queixa principal (ex.: leitura, fotofobia, telas)"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                   <textarea
                     rows={2}
@@ -1375,16 +1384,16 @@ export const CustomersView: React.FC<Props> = ({
                     value={rxNotes}
                     onChange={(e) => setRxNotes(e.target.value)}
                     placeholder="Observações técnicas ou recomendações..."
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#D4AF37]/20">
                 <button
                   type="button"
                   onClick={() => setShowRxModal(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1403,35 +1412,35 @@ export const CustomersView: React.FC<Props> = ({
 
       {/* Modal Importar CSV */}
       {showCsvModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 Importar Clientes de Planilha (CSV)
               </h3>
               <button
                 type="button"
                 onClick={() => setShowCsvModal(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-xs text-slate-500">
-              Cole linhas no formato <span className="font-mono font-semibold text-amber-700">Nome;Telefone;CPF;Nascimento;Convenio</span> (máximo 50 linhas por lote).
+            <p className="text-xs text-slate-400">
+              Cole linhas no formato <span className="font-mono font-semibold text-[#F5C451]">Nome;Telefone;CPF;Nascimento;Convenio</span> (máximo 50 linhas por lote).
             </p>
-            <form onSubmit={handleCsvImport} className="space-y-3">
+            <form onSubmit={handleCsvImport} noValidate className="space-y-3">
               <textarea
                 rows={6}
                 value={csvText}
                 onChange={(e) => setCsvText(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                className="w-full px-3 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowCsvModal(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer"
                 >
                   Cancelar
                 </button>

@@ -62,22 +62,22 @@ function getSaleDate(sale: Sale): Date | null {
 function getOrderStatusStyle(status: ServiceOrderStatus): string {
   switch (status) {
     case 'entregue':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      return 'bg-emerald-500/12 text-emerald-300 border-emerald-500/35';
     case 'pronto':
-      return 'bg-teal-50 text-teal-700 border-teal-200';
+      return 'bg-[#F5C451]/14 text-[#FFF0A5] border-[#D4AF37]/45';
     case 'conferencia':
-      return 'bg-amber-100 text-amber-900 border-amber-300';
+      return 'bg-[#F5C451]/18 text-[#F5C451] border-[#F5C451]/50';
     case 'montagem':
     case 'laboratorio':
     case 'lente_chegou':
-      return 'bg-[#090B0E] text-[#FFD000] border-[#090B0E]';
+      return 'bg-[#050506] text-[#F5C451] border-[#D4AF37]/40';
     case 'aprovado':
-      return 'bg-slate-100 text-slate-800 border-slate-300';
+      return 'bg-white/[0.06] text-slate-200 border-[#D4AF37]/20';
     case 'garantia':
     case 'cancelado':
-      return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'bg-rose-500/12 text-rose-300 border-rose-500/35';
     default:
-      return 'bg-amber-50 text-amber-800 border-amber-200';
+      return 'bg-amber-500/12 text-amber-200 border-amber-500/35';
   }
 }
 
@@ -288,14 +288,14 @@ export const DashboardView: React.FC<Props> = ({
   return (
     <div className="space-y-5 ideal-pop">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <h1 className="font-display text-lg sm:text-xl font-bold tracking-wide uppercase text-[#090B0E]">
+        <h1 className="font-display text-lg sm:text-xl font-bold tracking-wide uppercase text-white">
           Visão Geral Executiva
         </h1>
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('demonstrador')}
-            className="px-3.5 py-2 text-xs font-semibold text-[#090B0E] bg-white border border-slate-200 hover:border-[#090B0E] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-2 text-xs font-semibold text-slate-200 bg-white/[0.04] border border-[#D4AF37]/30 hover:border-[#F5C451]/65 hover:bg-[#F5C451]/10 hover:text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             Demonstrador de Lentes
           </button>
@@ -315,32 +315,32 @@ export const DashboardView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('pdv')}
-          className="text-left bg-white border border-slate-200/90 rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface tech-reticle gold-rim border rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Faturamento Mês / Hoje
           </p>
-          <p className="mt-2 font-display text-2xl sm:text-3xl font-bold text-[#090B0E] tabular-nums">
+          <p className="mt-2 font-display text-2xl sm:text-3xl font-bold gold-foil-text tabular-nums">
             {formatBRL(displayRevenue)}
           </p>
-          <p className="mt-1 text-xs text-slate-600 tabular-nums">
-            Hoje: <strong className="text-[#090B0E]">{formatBRL(todayRevenue)}</strong> · Ticket médio{' '}
-            <strong className="text-[#090B0E]">{formatBRL(avgTicket)}</strong>
+          <p className="mt-1 text-xs text-slate-400 tabular-nums">
+            Hoje: <strong className="text-white">{formatBRL(todayRevenue)}</strong> · Ticket médio{' '}
+            <strong className="text-white">{formatBRL(avgTicket)}</strong>
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('os')}
-          className="text-left bg-white border border-slate-200/90 rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Conversão Orçamento → OS
           </p>
-          <p className="mt-2 font-display text-2xl sm:text-3xl font-bold text-[#090B0E] tabular-nums">
+          <p className="mt-2 font-display text-2xl sm:text-3xl font-bold text-white tabular-nums">
             {conversionRate}%
           </p>
-          <p className="mt-1 text-xs text-slate-600 tabular-nums">
+          <p className="mt-1 text-xs text-slate-400 tabular-nums">
             {convertedOrders.length} convertidas de {nonCanceledOrders.length} ({openOrders.length} em aberto)
           </p>
         </button>
@@ -348,23 +348,23 @@ export const DashboardView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('os')}
-          className="text-left bg-white border border-slate-200/90 rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             OS Atrasadas no Lab
           </p>
           <p
             className={`mt-2 font-display text-2xl sm:text-3xl font-bold tabular-nums ${
-              overdueOrders.length > 0 ? 'text-rose-600' : 'text-[#090B0E]'
+              overdueOrders.length > 0 ? 'text-rose-400' : 'text-white'
             }`}
           >
             {overdueOrders.length}
           </p>
-          <p className="mt-1 text-xs text-slate-600 flex items-center gap-1">
+          <p className="mt-1 text-xs text-slate-400 flex items-center gap-1">
             {overdueOrders.length > 0 ? (
               <>
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                <span className="text-rose-700 font-medium">Prazo de entrega excedido</span>
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span className="text-rose-300 font-medium">Prazo de entrega excedido</span>
               </>
             ) : (
               <span>Prazos de laboratório em dia</span>
@@ -375,16 +375,16 @@ export const DashboardView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onNavigate('clientes')}
-          className="text-left bg-white border border-slate-200/90 rounded-xl p-5 ideal-card-pop cursor-pointer"
+          className="text-left tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop cursor-pointer"
         >
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Retornos & Aniversariantes
           </p>
-          <p className="mt-2 font-display text-2xl sm:text-3xl font-bold text-[#090B0E] tabular-nums">
+          <p className="mt-2 font-display text-2xl sm:text-3xl font-bold text-white tabular-nums">
             {renewalCount + birthdayCount}
           </p>
-          <p className="mt-1 text-xs text-slate-600 flex items-center gap-1.5 tabular-nums">
-            <Cake className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+          <p className="mt-1 text-xs text-slate-400 flex items-center gap-1.5 tabular-nums">
+            <Cake className="w-3.5 h-3.5 text-[#F5C451] shrink-0" />
             <span>
               {birthdayCount} aniversariantes · {renewalCount} receitas ≥ 12m
             </span>
@@ -393,25 +393,25 @@ export const DashboardView: React.FC<Props> = ({
       </div>
 
       {/* Funil Visual de Status das Ordens de Serviço */}
-      <div className="bg-white border border-slate-200/90 rounded-xl p-5 space-y-3">
+      <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#090B0E]">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-white">
               Funil das Ordens de Serviço e Laboratório
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-400 mt-0.5">
               Acompanhamento do balcão até a conferência óptica e entrega
             </p>
           </div>
-          <div className="flex items-center gap-4 text-xs text-slate-600 tabular-nums">
+          <div className="flex items-center gap-4 text-xs text-slate-400 tabular-nums">
             <span>
               A receber em carnês:{' '}
-              <strong className="font-mono text-[#090B0E]">{formatBRL(openReceivables)}</strong>
+              <strong className="font-mono text-[#F5C451]">{formatBRL(openReceivables)}</strong>
             </span>
             <button
               type="button"
               onClick={() => onNavigate('os')}
-              className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 font-semibold text-[#F5C451] hover:underline cursor-pointer"
             >
               <span>Abrir quadro Kanban</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -430,29 +430,29 @@ export const DashboardView: React.FC<Props> = ({
                 onClick={() => onNavigate('os')}
                 className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
                   stage.highlight && stage.count > 0
-                    ? 'bg-amber-50/70 border-amber-300 hover:border-amber-500'
-                    : 'bg-slate-50/70 border-slate-200 hover:border-[#090B0E]'
+                    ? 'bg-[#F5C451]/[0.09] border-[#D4AF37]/50 hover:border-[#F5C451]'
+                    : 'bg-[#050506] border-[#D4AF37]/15 hover:border-[#D4AF37]/40'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-300">
                   <span className="truncate">
                     {idx + 1}. {stage.label}
                   </span>
                   <span className="font-mono tabular-nums text-slate-400">{pct}%</span>
                 </div>
-                <p className="mt-1.5 font-display text-2xl font-bold text-[#090B0E] tabular-nums">
+                <p className="mt-1.5 font-display text-2xl font-bold text-white tabular-nums">
                   {stage.count}
                 </p>
-                <div className="mt-2 h-1.5 w-full bg-slate-200 rounded-full overflow-hidden">
+                <div className="mt-2 h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full ${
                       stage.key === 'entregue'
-                        ? 'bg-emerald-600'
+                        ? 'bg-emerald-500'
                         : stage.key === 'pronto'
-                        ? 'bg-teal-600'
+                        ? 'bg-[#FFF0A5]'
                         : stage.key === 'conferencia'
-                        ? 'bg-amber-600'
-                        : 'bg-[#090B0E]'
+                        ? 'bg-gradient-to-r from-[#D4AF37] via-[#F5C451] to-[#FFF0A5]'
+                        : 'bg-[#D4AF37]'
                     }`}
                     style={{ width: `${Math.max(stage.count > 0 ? 12 : 0, pct)}%` }}
                   />
@@ -465,20 +465,20 @@ export const DashboardView: React.FC<Props> = ({
 
       {/* Linha 2: Meta do Mês + Vendas Últimos 30 Dias */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between gap-6">
+        <div className="lg:col-span-5 tech-surface border border-[#D4AF37]/20 rounded-xl p-5 flex flex-col justify-between gap-6">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[#090B0E]">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-white">
                 Meta do mês
               </h2>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-400">
                 Progresso da meta de faturamento da ótica
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('metas')}
-              className="text-xs font-semibold text-amber-700 hover:underline cursor-pointer shrink-0"
+              className="text-xs font-semibold text-[#F5C451] hover:underline cursor-pointer shrink-0"
             >
               Ajustar
             </button>
@@ -486,36 +486,36 @@ export const DashboardView: React.FC<Props> = ({
 
           <div className="space-y-3">
             <div className="flex items-end justify-between gap-3">
-              <span className="font-display text-2xl sm:text-3xl font-bold text-[#090B0E] tabular-nums">
+              <span className="font-display text-2xl sm:text-3xl font-bold gold-foil-text tabular-nums">
                 {goalPercent}%
               </span>
               <div className="text-right leading-tight">
-                <p className="text-sm font-semibold text-slate-800 tabular-nums">
+                <p className="text-sm font-semibold text-white tabular-nums">
                   {formatBRL(monthlyTarget)}
                 </p>
-                <p className="text-[11px] text-slate-500">Meta</p>
+                <p className="text-[11px] text-slate-400">Meta</p>
               </div>
             </div>
 
-            <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden">
+            <div className="h-2.5 w-full bg-[#050506] border border-[#D4AF37]/20 rounded-full overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-[#090B0E] via-[#B45309] to-[#FFD000] rounded-full transition-all duration-300"
+                className="h-full bg-gradient-to-r from-[#B8860B] via-[#F5C451] to-[#FFF1A8] rounded-full transition-all duration-300"
                 style={{ width: `${goalPercent}%` }}
               />
             </div>
 
-            <p className="text-xs text-slate-500 tabular-nums">
-              Realizado: <strong className="text-slate-800">{formatBRL(displayRevenue)}</strong>
+            <p className="text-xs text-slate-400 tabular-nums">
+              Realizado: <strong className="text-white">{formatBRL(displayRevenue)}</strong>
             </p>
           </div>
         </div>
 
-        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between gap-3">
+        <div className="lg:col-span-7 tech-surface border border-[#D4AF37]/20 rounded-xl p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#090B0E]">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-white">
               Vendas — Últimos 30 dias
             </h2>
-            <span className="text-xs font-semibold text-amber-700 tabular-nums font-mono">
+            <span className="text-xs font-semibold text-[#F5C451] tabular-nums font-mono">
               {formatBRL(thirtyDayTrend.reduce((acc, b) => acc + b.total, 0))}
             </span>
           </div>
@@ -524,8 +524,14 @@ export const DashboardView: React.FC<Props> = ({
             <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-44">
               <defs>
                 <linearGradient id="idealGoldArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="rgba(234, 179, 8, 0.28)" />
-                  <stop offset="100%" stopColor="rgba(9, 11, 14, 0.01)" />
+                  <stop offset="0%" stopColor="rgba(245, 196, 81, 0.34)" />
+                  <stop offset="55%" stopColor="rgba(212, 175, 55, 0.12)" />
+                  <stop offset="100%" stopColor="rgba(212, 175, 55, 0.01)" />
+                </linearGradient>
+                <linearGradient id="idealGoldStroke" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#D4AF37" />
+                  <stop offset="50%" stopColor="#FFF1A8" />
+                  <stop offset="100%" stopColor="#F5C451" />
                 </linearGradient>
               </defs>
 
@@ -541,7 +547,7 @@ export const DashboardView: React.FC<Props> = ({
                       y1={y}
                       x2={chartW - padR}
                       y2={y}
-                      stroke="#E2E8F0"
+                      stroke="rgba(212,175,55,0.12)"
                       strokeWidth="1"
                     />
                     <text
@@ -561,8 +567,8 @@ export const DashboardView: React.FC<Props> = ({
               {linePath && (
                 <polyline
                   fill="none"
-                  stroke="#090B0E"
-                  strokeWidth="2.2"
+                  stroke="url(#idealGoldStroke)"
+                  strokeWidth="2.4"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   points={linePath}
@@ -590,8 +596,8 @@ export const DashboardView: React.FC<Props> = ({
                         cx={pt.x}
                         cy={pt.y}
                         r={isSelected ? 4.5 : 2.8}
-                        fill={isSelected ? '#FFD000' : '#FFFFFF'}
-                        stroke="#090B0E"
+                        fill={isSelected ? '#FFF1A8' : '#050506'}
+                        stroke="#F5C451"
                         strokeWidth="2"
                       />
                     )}
@@ -617,12 +623,19 @@ export const DashboardView: React.FC<Props> = ({
                     chartW - 92
                   )}, ${Math.max(activePoint.y - 24, 2)})`}
                 >
-                  <rect width="84" height="19" rx="5" fill="#090B0E" />
+                  <rect
+                    width="84"
+                    height="19"
+                    rx="5"
+                    fill="#050506"
+                    stroke="rgba(245,196,81,0.6)"
+                    strokeWidth="1"
+                  />
                   <text
                     x="42"
                     y="12.5"
                     textAnchor="middle"
-                    fill="#FFD000"
+                    fill="#FFF1A8"
                     className="font-mono font-semibold"
                     fontSize="9.5"
                   >
@@ -637,35 +650,35 @@ export const DashboardView: React.FC<Props> = ({
 
       {/* Linha 3: Últimas Ordens de Serviço + Estoque Baixo */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-7 tech-surface border border-white/10 rounded-xl p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#090B0E]">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-white">
               Últimas Ordens de Serviço
             </h2>
 
             {scopedOrders.length === 0 ? (
               <div className="py-10 text-center space-y-2">
-                <ClipboardList className="w-8 h-8 text-slate-300 mx-auto" />
-                <p className="text-sm text-slate-500">Nenhuma ordem de serviço registrada.</p>
+                <ClipboardList className="w-8 h-8 text-slate-600 mx-auto" />
+                <p className="text-sm text-slate-400">Nenhuma ordem de serviço registrada.</p>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs sm:text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <tr className="border-b border-white/10 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                       <th className="text-left py-2 pr-3">#</th>
                       <th className="text-left py-2 px-3">Cliente</th>
                       <th className="text-left py-2 px-3">Status</th>
                       <th className="text-right py-2 pl-3">Total</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/10">
                     {scopedOrders.slice(0, 5).map((order) => (
-                      <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 pr-3 font-mono text-xs text-slate-600 font-semibold tabular-nums whitespace-nowrap">
+                      <tr key={order.id} className="hover:bg-white/[0.04] transition-colors">
+                        <td className="py-2.5 pr-3 font-mono text-xs text-[#F5C451] font-semibold tabular-nums whitespace-nowrap">
                           {order.orderNumber}
                         </td>
-                        <td className="py-2.5 px-3 font-medium text-slate-800 truncate max-w-[180px]">
+                        <td className="py-2.5 px-3 font-medium text-white truncate max-w-[180px]">
                           {order.customerName}
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
@@ -677,7 +690,7 @@ export const DashboardView: React.FC<Props> = ({
                             {OS_STATUS_LABELS[order.status]}
                           </span>
                         </td>
-                        <td className="py-2.5 pl-3 text-right font-mono text-xs sm:text-sm font-semibold text-slate-800 tabular-nums whitespace-nowrap">
+                        <td className="py-2.5 pl-3 text-right font-mono text-xs sm:text-sm font-semibold text-white tabular-nums whitespace-nowrap">
                           {formatBRL(order.totalAmount)}
                         </td>
                       </tr>
@@ -691,49 +704,49 @@ export const DashboardView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => onNavigate('os')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:underline cursor-pointer w-fit"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5C451] hover:underline cursor-pointer w-fit"
           >
             <span>Ver todas as ordens</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-5 tech-surface border border-[#D4AF37]/20 rounded-xl p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#090B0E]">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-white">
               Estoque Crítico / Disponível
             </h2>
 
             {lowStockProducts.length === 0 ? (
               <div className="py-10 text-center space-y-2">
-                <PackageOpen className="w-8 h-8 text-slate-300 mx-auto" />
-                <p className="text-sm text-slate-500">Nenhum produto cadastrado no estoque.</p>
+                <PackageOpen className="w-8 h-8 text-slate-600 mx-auto" />
+                <p className="text-sm text-slate-400">Nenhum produto cadastrado no estoque.</p>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs sm:text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <tr className="border-b border-[#D4AF37]/15 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                       <th className="text-left py-2 pr-3">Produto</th>
                       <th className="text-right py-2 pl-3">Disp. (Res.)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/10">
                     {lowStockProducts.map((prod) => {
                       const avail = getAvailableProductQty(prod);
                       return (
-                        <tr key={prod.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-2.5 pr-3 font-medium text-slate-700 truncate max-w-[210px]">
+                        <tr key={prod.id} className="hover:bg-[#F5C451]/[0.04] transition-colors">
+                          <td className="py-2.5 pr-3 font-medium text-slate-200 truncate max-w-[210px]">
                             {prod.name}
                           </td>
                           <td
                             className={`py-2.5 pl-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
-                              avail <= prod.minStock ? 'text-rose-600' : 'text-slate-700'
+                              avail <= prod.minStock ? 'text-rose-400' : 'text-slate-200'
                             }`}
                           >
                             {avail}
                             {(prod.reservedQty || 0) > 0 ? (
-                              <span className="text-[11px] text-amber-700 ml-1">
+                              <span className="text-[11px] text-[#F5C451] ml-1">
                                 ({prod.reservedQty} res.)
                               </span>
                             ) : null}
@@ -750,7 +763,7 @@ export const DashboardView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => onNavigate('estoque')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:underline cursor-pointer w-fit"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5C451] hover:underline cursor-pointer w-fit"
           >
             <span>Ver todo o estoque e giro</span>
             <ArrowRight className="w-3.5 h-3.5" />

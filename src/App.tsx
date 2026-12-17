@@ -29,7 +29,13 @@ import {
   X,
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
+import {
+  auth,
+  db,
+  getFriendlyFirestoreError,
+  logFirestoreError,
+  OperationType,
+} from './lib/firebase';
 import { ToastProvider } from './lib/toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
@@ -208,6 +214,7 @@ function MainWorkspace() {
   const [prefillPOS, setPrefillPOS] = useState<ServiceOrder | null>(null);
   const [prefillPromo, setPrefillPromo] = useState<Promotion | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [syncError, setSyncError] = useState('');
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -231,6 +238,7 @@ function MainWorkspace() {
     const unsub = onSnapshot(
       q,
       (snap) => {
+        setSyncError('');
         if (snap.empty) {
           setShop(null);
         } else {
@@ -241,7 +249,8 @@ function MainWorkspace() {
       },
       (err) => {
         setShopLoading(false);
-        handleFirestoreError(err, OperationType.LIST, 'shops');
+        logFirestoreError(err, OperationType.LIST, 'shops');
+        setSyncError(getFriendlyFirestoreError(err));
       }
     );
     return unsub;
@@ -283,7 +292,10 @@ function MainWorkspace() {
           }
           setter(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, `shops/${shopId}/${colName}`)
+        (err) => {
+          logFirestoreError(err, OperationType.LIST, `shops/${shopId}/${colName}`);
+          setSyncError(getFriendlyFirestoreError(err));
+        }
       );
     };
 
@@ -361,9 +373,9 @@ function MainWorkspace() {
   if (!authReady || shopLoading) {
     return (
       <div className="min-h-screen tech-canvas flex items-center justify-center">
-        <div className="bg-white border border-slate-200 rounded-xl px-6 py-5 flex items-center gap-3 shadow-sm">
-          <div className="w-4 h-4 border-2 border-[#FFD000] border-t-[#090B0E] rounded-full animate-spin" />
-          <p className="text-sm font-medium text-slate-700">Carregando sistema...</p>
+        <div className="tech-surface gold-rim border rounded-xl px-6 py-5 flex items-center gap-3 shadow-2xl">
+          <div className="w-4 h-4 border-2 border-[#F5C451] border-t-transparent rounded-full animate-spin" />
+          <p className="text-sm font-medium text-[#F5F2EB]">Carregando sistema...</p>
         </div>
       </div>
     );
@@ -419,7 +431,7 @@ function MainWorkspace() {
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/auditLogs`);
+      logFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/auditLogs`);
     }
   };
 
@@ -462,7 +474,7 @@ function MainWorkspace() {
     : '';
 
   return (
-    <div className="min-h-screen tech-canvas text-slate-900 flex">
+    <div className="min-h-screen tech-canvas text-[#F5F2EB] flex">
       {showIntro && (
         <SystemIntroVideo
           manualReplay={manualReplayIntro}
@@ -480,16 +492,16 @@ function MainWorkspace() {
         />
       )}
 
-      {/* Sidebar Obsidian Ideal */}
+      {/* Sidebar Preto Piano & Dourado Reluzente */}
       <aside className={`hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 tech-sidebar no-print ${workspaceTransitionClass}`}>
-        <div className="px-4 py-4 border-b border-white/10">
+        <div className="px-4 py-4 border-b border-[#D4AF37]/20">
           <IdealBrandMark shopName={shop.name} variant="navy" />
         </div>
 
         <nav aria-label="Menu principal" className="flex-1 px-3 py-3 space-y-4 overflow-y-auto">
           {NAV_SECTIONS.map((section) => (
             <div key={section.title} className="space-y-1">
-              <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#FFD000]/90">
+              <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#F5C451]/90">
                 {section.title}
               </p>
               {section.items.map((item) => {
@@ -503,13 +515,13 @@ function MainWorkspace() {
                     aria-current={active ? 'page' : undefined}
                     className={`w-full min-h-[36px] flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] font-medium ideal-pill-pop cursor-pointer whitespace-nowrap transition-colors ${
                       active
-                        ? 'bg-[#FFD000] text-[#090B0E] font-semibold shadow-sm'
-                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                        ? 'tech-nav-active font-semibold'
+                        : 'text-slate-300 hover:bg-[#F5C451]/10 hover:text-white'
                     }`}
                   >
                     <Icon
                       className={`w-4 h-4 shrink-0 ${
-                        active ? 'text-[#090B0E]' : 'text-slate-400'
+                        active ? 'text-[#050506]' : 'text-slate-400'
                       }`}
                     />
                     <span className="truncate">{item.label}</span>
@@ -520,7 +532,7 @@ function MainWorkspace() {
           ))}
         </nav>
 
-        <div className="p-4 border-t border-white/10 space-y-2.5 bg-[#050608]/85">
+        <div className="p-4 border-t border-[#D4AF37]/20 space-y-2.5 bg-[#030304]/90">
           <div className="text-xs">
             <p className="font-semibold text-white truncate">{user.displayName || user.email}</p>
             <p className="text-slate-400 truncate text-[11px]">{user.email}</p>
@@ -528,9 +540,9 @@ function MainWorkspace() {
           <button
             type="button"
             onClick={() => signOut(auth)}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.06] border border-white/10 rounded-lg hover:bg-white/[0.12] cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/25 rounded-lg hover:bg-[#F5C451]/10 hover:border-[#F5C451]/50 cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5 text-[#F5C451]" />
             <span>Sair da conta</span>
           </button>
         </div>
@@ -540,11 +552,11 @@ function MainWorkspace() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-68 max-w-full tech-sidebar h-full flex flex-col shadow-2xl ideal-pop">
-            <div className="px-4 py-3.5 flex items-center justify-between gap-2 border-b border-white/10">
+            <div className="px-4 py-3.5 flex items-center justify-between gap-2 border-b border-[#D4AF37]/20">
               <IdealBrandMark shopName={shop.name} compact variant="navy" />
               <button
                 type="button"
@@ -558,7 +570,7 @@ function MainWorkspace() {
             <nav aria-label="Menu mobile" className="flex-1 p-3 space-y-4 overflow-y-auto">
               {NAV_SECTIONS.map((section) => (
                 <div key={section.title} className="space-y-1">
-                  <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#FFD000]/90">
+                  <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#F5C451]/90">
                     {section.title}
                   </p>
                   {section.items.map((item) => {
@@ -574,13 +586,13 @@ function MainWorkspace() {
                         }}
                         className={`w-full min-h-[40px] flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium ${
                           active
-                            ? 'bg-[#FFD000] text-[#090B0E] font-semibold'
-                            : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                            ? 'tech-nav-active font-semibold'
+                            : 'text-slate-300 hover:bg-[#F5C451]/10 hover:text-white'
                         }`}
                       >
                         <Icon
                           className={`w-4 h-4 shrink-0 ${
-                            active ? 'text-[#090B0E]' : 'text-slate-400'
+                            active ? 'text-[#050506]' : 'text-slate-400'
                           }`}
                         />
                         <span>{item.label}</span>
@@ -590,13 +602,13 @@ function MainWorkspace() {
                 </div>
               ))}
             </nav>
-            <div className="p-4 border-t border-white/10">
+            <div className="p-4 border-t border-[#D4AF37]/20">
               <button
                 type="button"
                 onClick={() => signOut(auth)}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.06] border border-white/10 rounded-lg hover:bg-white/[0.12]"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/25 rounded-lg hover:bg-[#F5C451]/10"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-3.5 h-3.5 text-[#F5C451]" />
                 <span>Sair</span>
               </button>
             </div>
@@ -604,7 +616,7 @@ function MainWorkspace() {
         </div>
       )}
 
-      {/* Área Principal Clara */}
+      {/* Área Principal Dark Textured */}
       <div className={`flex-1 lg:pl-64 flex flex-col min-w-0 pb-16 md:pb-0 ${workspaceTransitionClass}`}>
         {/* Top Header */}
         <header className="h-14 sm:h-16 tech-header px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 no-print backdrop-blur-md">
@@ -612,15 +624,15 @@ function MainWorkspace() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 text-slate-600 hover:text-[#090B0E] rounded-lg border border-slate-200 bg-white"
+              className="lg:hidden p-2 text-slate-300 hover:text-white rounded-lg border border-[#D4AF37]/25 bg-[#0B0A09]"
               aria-label="Abrir menu"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="lg:hidden shrink-0">
-              <IdealBrandMark shopName={shop.name} compact variant="light" />
+              <IdealBrandMark shopName={shop.name} compact variant="navy" />
             </div>
-            <span className="hidden sm:inline text-sm font-semibold text-[#090B0E] truncate">
+            <span className="hidden lg:inline text-sm font-semibold text-[#F5F2EB] truncate">
               {currentHeaderTitle}
             </span>
           </div>
@@ -630,9 +642,9 @@ function MainWorkspace() {
               type="button"
               onClick={() => setShowQuickSearch(true)}
               title="Busca instantânea por CPF, cliente, O.S. ou código de barras (Ctrl+K)"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-[#090B0E] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-[#0B0A09] border border-[#D4AF37]/22 rounded-lg hover:bg-[#F5C451]/10 hover:border-[#F5C451]/55 hover:text-white cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-3.5 h-3.5 text-[#F5C451]" />
               <span className="hidden xl:inline">Buscar</span>
               <span className="hidden sm:inline font-mono text-[10px] text-slate-400">Ctrl+K</span>
             </button>
@@ -645,9 +657,9 @@ function MainWorkspace() {
                 setShowIntro(true);
               }}
               title="Assistir vídeo de abertura do sistema"
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-[#090B0E] cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-[#0B0A09] border border-[#D4AF37]/22 rounded-lg hover:bg-[#F5C451]/10 hover:border-[#F5C451]/55 hover:text-white cursor-pointer"
             >
-              <Film className="w-3.5 h-3.5 text-amber-600" />
+              <Film className="w-3.5 h-3.5 text-[#F5C451]" />
               <span className="hidden 2xl:inline">Abertura</span>
             </button>
 
@@ -656,7 +668,7 @@ function MainWorkspace() {
                 value={activeStoreId}
                 onChange={(e) => setActiveStoreId(e.target.value)}
                 aria-label="Selecionar unidade"
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg max-w-[145px] focus:outline-none focus:border-[#090B0E]"
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-[#0B0A09] border border-[#D4AF37]/25 rounded-lg max-w-[145px] focus:outline-none focus:border-[#F5C451]"
               >
                 <option value="all">Todas unidades ({stores.length})</option>
                 {stores.map((s) => (
@@ -666,7 +678,7 @@ function MainWorkspace() {
                 ))}
               </select>
             ) : (
-              <span className="hidden md:inline text-xs font-medium text-slate-500 whitespace-nowrap">
+              <span className="hidden xl:inline text-xs font-medium text-slate-400 whitespace-nowrap">
                 {stores[0]?.name || shop.name}
               </span>
             )}
@@ -676,7 +688,7 @@ function MainWorkspace() {
                 value={activeStaffId}
                 onChange={(e) => setActiveStaffId(e.target.value)}
                 aria-label="Operador ativo"
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg max-w-[130px] sm:max-w-[165px] focus:outline-none focus:border-[#090B0E]"
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-[#0B0A09] border border-[#D4AF37]/25 rounded-lg max-w-[110px] sm:max-w-[165px] focus:outline-none focus:border-[#F5C451]"
               >
                 {staff
                   .filter((m) => m.active)
@@ -704,16 +716,43 @@ function MainWorkspace() {
 
         {/* Conteúdo */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          {syncError && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-rose-500/12 border border-rose-500/35 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200 no-print">
+              <span>{syncError}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncError('');
+                    setRefreshTrigger((n) => n + 1);
+                  }}
+                  className="px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-rose-100 font-semibold hover:bg-rose-500/30 cursor-pointer"
+                >
+                  Reconectar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncError('')}
+                  className="px-2 py-1 text-rose-300 hover:text-white cursor-pointer"
+                  aria-label="Dispensar aviso"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {activeTab === 'lancar_os' && (
             <NewOrderWorkbench
               uid={user.uid}
               shop={shop}
               stores={stores}
               staff={activeStaff ? [activeStaff, ...staff.filter((s) => s.id !== activeStaff.id)] : staff}
+              activeStaff={activeStaff}
               customers={customers}
               prescriptions={prescriptions}
               products={products}
               ordersCount={orders.length}
+              existingOrderNumbers={orders.map((o) => o.orderNumber)}
               activeStoreId={activeStoreId}
               isHomeView
               onCancel={() => setActiveTab('os')}
@@ -729,7 +768,7 @@ function MainWorkspace() {
 
           {(activeTab === 'dashboard' || activeTab === 'metas' || activeTab === 'relatorios') && (
             <div className="space-y-5">
-              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg w-fit overflow-x-auto max-w-full no-print">
+              <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/25 rounded-lg w-fit overflow-x-auto max-w-full no-print">
                 {(
                   [
                     { id: 'dashboard', label: 'Visão Geral' },
@@ -743,8 +782,8 @@ function MainWorkspace() {
                     onClick={() => setActiveTab(sub.id)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
                       activeTab === sub.id
-                        ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'tech-nav-active font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-[#F5C451]/10'
                     }`}
                   >
                     {sub.label}
@@ -857,7 +896,7 @@ function MainWorkspace() {
 
           {(activeTab === 'promocoes' || activeTab === 'marketing') && (
             <div className="space-y-5">
-              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg w-fit overflow-x-auto max-w-full no-print">
+              <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/25 rounded-lg w-fit overflow-x-auto max-w-full no-print">
                 {(
                   [
                     { id: 'promocoes', label: 'Promoções e Combos' },
@@ -870,8 +909,8 @@ function MainWorkspace() {
                     onClick={() => setActiveTab(sub.id)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
                       activeTab === sub.id
-                        ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'tech-nav-active font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-[#F5C451]/10'
                     }`}
                   >
                     {sub.label}
@@ -906,7 +945,7 @@ function MainWorkspace() {
 
           {(activeTab === 'atendimentos' || activeTab === 'pos_venda') && (
             <div className="space-y-5">
-              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg w-fit overflow-x-auto max-w-full no-print">
+              <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/25 rounded-lg w-fit overflow-x-auto max-w-full no-print">
                 {(
                   [
                     { id: 'atendimentos', label: 'Agenda e Exames' },
@@ -919,8 +958,8 @@ function MainWorkspace() {
                     onClick={() => setActiveTab(sub.id)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
                       activeTab === sub.id
-                        ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'tech-nav-active font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-[#F5C451]/10'
                     }`}
                   >
                     {sub.label}
@@ -1011,29 +1050,29 @@ function MainWorkspace() {
 
         {/* Modal Busca Rápida Balcão (Ctrl+K) */}
         {showQuickSearch && (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-start justify-center p-4 pt-16 sm:pt-24 no-print">
-            <div className="bg-white border border-slate-200 rounded-xl max-w-xl w-full shadow-2xl overflow-hidden ideal-pop">
-              <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 bg-slate-50">
-                <Search className="w-4 h-4 text-slate-500 shrink-0" />
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start justify-center p-4 pt-16 sm:pt-24 no-print">
+            <div className="tech-surface gold-rim border rounded-xl max-w-xl w-full shadow-2xl overflow-hidden ideal-pop">
+              <div className="flex items-center gap-2.5 px-4 py-3 border-b border-[#D4AF37]/20 bg-[#050506]">
+                <Search className="w-4 h-4 text-[#F5C451] shrink-0" />
                 <input
                   type="text"
                   autoFocus
                   value={quickSearchQuery}
                   onChange={(e) => setQuickSearchQuery(e.target.value)}
                   placeholder="Digite nome do cliente, CPF, telefone, nº O.S. ou código de barras..."
-                  className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  className="flex-1 bg-transparent text-sm text-[#F5F2EB] placeholder:text-slate-500 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowQuickSearch(false)}
-                  className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1 rounded border border-slate-200 bg-white cursor-pointer"
+                  className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded border border-[#D4AF37]/25 bg-white/[0.04] cursor-pointer"
                 >
                   ESC
                 </button>
               </div>
               <div className="max-h-96 overflow-y-auto p-3 space-y-3 text-xs">
                 {!quickQuery ? (
-                  <div className="py-6 text-center space-y-2 text-slate-500">
+                  <div className="py-6 text-center space-y-2 text-slate-400">
                     <p>Atalhos rápidos de balcão:</p>
                     <div className="flex flex-wrap justify-center gap-2">
                       <button
@@ -1042,7 +1081,7 @@ function MainWorkspace() {
                           setActiveTab('lancar_os');
                           setShowQuickSearch(false);
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-[#090B0E] text-[#FFD000] font-semibold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg tech-btn-gold font-semibold cursor-pointer"
                       >
                         F4 · Nova O.S. / Orçamento
                       </button>
@@ -1052,14 +1091,14 @@ function MainWorkspace() {
                           setActiveTab('pdv');
                           setShowQuickSearch(false);
                         }}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg border border-[#D4AF37]/30 bg-white/[0.04] text-slate-200 font-semibold hover:bg-[#F5C451]/10 cursor-pointer"
                       >
                         F2 · Caixa (PDV)
                       </button>
                     </div>
                   </div>
                 ) : quickCustomers.length === 0 && quickOrders.length === 0 && quickProducts.length === 0 ? (
-                  <p className="py-8 text-center text-slate-500">
+                  <p className="py-8 text-center text-slate-400">
                     Nenhum resultado encontrado para &ldquo;{quickSearchQuery}&rdquo;.
                   </p>
                 ) : (
@@ -1077,10 +1116,10 @@ function MainWorkspace() {
                               setActiveTab('clientes');
                               setShowQuickSearch(false);
                             }}
-                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-50 flex items-center justify-between gap-2 cursor-pointer"
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#F5C451]/12 flex items-center justify-between gap-2 cursor-pointer"
                           >
-                            <span className="font-semibold text-slate-900">{c.name}</span>
-                            <span className="font-mono text-slate-500">
+                            <span className="font-semibold text-slate-100">{c.name}</span>
+                            <span className="font-mono text-slate-400">
                               {c.phone} {c.cpf ? `· ${c.cpf}` : ''}
                             </span>
                           </button>
@@ -1100,12 +1139,12 @@ function MainWorkspace() {
                               setActiveTab('os');
                               setShowQuickSearch(false);
                             }}
-                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-50 flex items-center justify-between gap-2 cursor-pointer"
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#F5C451]/12 flex items-center justify-between gap-2 cursor-pointer"
                           >
-                            <span className="font-semibold text-slate-900">
-                              <span className="font-mono text-amber-700">{o.orderNumber}</span> · {o.customerName}
+                            <span className="font-semibold text-slate-100">
+                              <span className="font-mono text-[#F5C451]">{o.orderNumber}</span> · {o.customerName}
                             </span>
-                            <span className="font-mono font-semibold text-slate-700">
+                            <span className="font-mono font-semibold text-slate-300">
                               {formatBRL(o.totalAmount)}
                             </span>
                           </button>
@@ -1125,10 +1164,10 @@ function MainWorkspace() {
                               setActiveTab('estoque');
                               setShowQuickSearch(false);
                             }}
-                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-50 flex items-center justify-between gap-2 cursor-pointer"
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#F5C451]/12 flex items-center justify-between gap-2 cursor-pointer"
                           >
-                            <span className="font-semibold text-slate-900">{p.name}</span>
-                            <span className="font-mono text-slate-600">
+                            <span className="font-semibold text-slate-100">{p.name}</span>
+                            <span className="font-mono text-slate-400">
                               {p.sku} · {formatBRL(p.salePrice)}
                             </span>
                           </button>
@@ -1145,7 +1184,7 @@ function MainWorkspace() {
         {/* Barra inferior rápida para Celular */}
         <nav
           aria-label="Atalhos mobile"
-          className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-white border-t border-slate-200 grid grid-cols-5 z-30 no-print"
+          className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-[#050506]/95 backdrop-blur-md border-t border-[#D4AF37]/25 grid grid-cols-5 z-30 no-print"
         >
           {[
             { id: 'dashboard' as NavTab, label: 'Geral', icon: LayoutDashboard },
@@ -1162,7 +1201,7 @@ function MainWorkspace() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  active ? 'text-amber-700 font-semibold' : 'text-slate-500'
+                  active ? 'text-[#F5C451] font-semibold' : 'text-slate-400'
                 }`}
               >
                 <Icon className="w-4 h-4" />

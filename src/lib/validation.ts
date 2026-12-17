@@ -29,7 +29,7 @@ const axisSchema = z
   .trim()
   .refine((val) => {
     if (!val) return true;
-    const n = Number(val.replace('°', '').trim());
+    const n = Number(val.replace(/[°º\s]/g, '').trim());
     return Number.isFinite(n) && n >= 0 && n <= 180;
   }, 'O eixo deve ficar entre 0° e 180°.');
 

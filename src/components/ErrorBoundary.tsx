@@ -29,14 +29,14 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     if (this.state.hasError) {
       return (
         <div className="min-h-screen tech-canvas flex items-center justify-center p-6">
-          <div className="max-w-md w-full tech-surface border border-slate-200 rounded-xl p-6 space-y-4 ideal-pop">
-            <div className="flex items-center gap-3 text-rose-600">
+          <div className="max-w-md w-full tech-surface gold-rim border rounded-xl p-6 space-y-4 ideal-pop">
+            <div className="flex items-center gap-3 text-rose-400">
               <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h2 className="text-lg font-semibold font-display text-slate-900">
+              <h2 className="text-lg font-semibold font-display text-white">
                 Ocorreu um erro de operação
               </h2>
             </div>
-            <p className="text-sm text-slate-600 leading-relaxed break-words">
+            <p className="text-sm text-slate-300 leading-relaxed break-words">
               {this.state.message}
             </p>
             <button

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Building2, Sparkles, ArrowRight } from 'lucide-react';
+import { getFriendlyFirestoreError } from '../lib/firebase';
 import { createDemoShop, createEmptyShop } from '../lib/seedData';
 import { IdealBrandMark } from './IdealBrandMark';
 
@@ -25,6 +26,10 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
       setError('Informe o nome da sua ótica.');
       return;
     }
+    if (!storeName.trim()) {
+      setError('Informe o nome da unidade.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -40,7 +45,7 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
       });
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao configurar ótica.');
+      setError(getFriendlyFirestoreError(err));
     } finally {
       setBusy(false);
     }
@@ -53,32 +58,32 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
       await createDemoShop(uid);
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao criar base de exemplo.');
+      setError(getFriendlyFirestoreError(err));
     } finally {
       setBusy(false);
     }
   };
 
   const inputClass =
-    'w-full px-3 py-2.5 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500';
+    'w-full px-3 py-2.5 text-sm bg-[#050506] text-slate-100 placeholder:text-slate-500 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]';
 
   return (
     <div className="min-h-screen tech-canvas flex items-center justify-center p-4 sm:p-6">
-      <div className="max-w-2xl w-full tech-surface border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 shadow-sm ideal-pop">
-        <div className="space-y-2 pb-4 border-b border-slate-200">
-          <IdealBrandMark shopName={shopName || 'IDEAL ÓTICA'} variant="light" />
-          <h1 className="font-display text-xl font-bold text-[#090B0E]">
+      <div className="max-w-2xl w-full tech-surface border border-[#D4AF37]/20 rounded-xl p-6 sm:p-8 space-y-6 shadow-2xl ideal-pop">
+        <div className="space-y-2 pb-4 border-b border-[#D4AF37]/20">
+          <IdealBrandMark shopName={shopName || 'IDEAL ÓTICA'} variant="navy" />
+          <h1 className="font-display text-xl font-bold text-white">
             Configurar sua ótica
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-slate-400">
             Loja única com 3 perfis prontos (Gerente, Vendedor e Caixa) para computador ou celular.
           </p>
         </div>
 
-        <form onSubmit={handleBlankSubmit} className="space-y-4">
+        <form onSubmit={handleBlankSubmit} noValidate className="space-y-4">
           <div className="grid sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
                 Nome da ótica *
               </label>
               <input
@@ -91,7 +96,7 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
                 WhatsApp da loja
               </label>
               <input
@@ -104,7 +109,7 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
                 Nome da unidade *
               </label>
               <input
@@ -117,7 +122,7 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
                 Cidade / UF
               </label>
               <input
@@ -131,13 +136,13 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
             </div>
           </div>
 
-          <div className="border-t border-slate-200 pt-4 space-y-2.5">
-            <p className="text-xs font-medium text-slate-700">
+          <div className="border-t border-[#D4AF37]/20 pt-4 space-y-2.5">
+            <p className="text-xs font-medium text-slate-300">
               Equipe inicial da loja
             </p>
             <div className="grid sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Gerente</label>
+                <label className="block text-[11px] text-slate-400 mb-1">Gerente</label>
                 <input
                   type="text"
                   maxLength={80}
@@ -147,7 +152,7 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Vendedor(a)</label>
+                <label className="block text-[11px] text-slate-400 mb-1">Vendedor(a)</label>
                 <input
                   type="text"
                   maxLength={80}
@@ -157,7 +162,7 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Caixa</label>
+                <label className="block text-[11px] text-slate-400 mb-1">Caixa</label>
                 <input
                   type="text"
                   maxLength={80}
@@ -174,9 +179,9 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
               type="button"
               onClick={handleDemo}
               disabled={busy}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-50 border border-slate-200 hover:bg-slate-100 disabled:opacity-60 text-slate-700 text-xs font-medium rounded-lg ideal-pill-pop cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white/[0.05] border border-[#D4AF37]/25 hover:bg-white/[0.1] disabled:opacity-60 text-slate-200 text-xs font-medium rounded-lg ideal-pill-pop cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-amber-600" />
+              <Sparkles className="w-4 h-4 text-[#F5C451]" />
               <span>Testar com dados de exemplo</span>
             </button>
 
@@ -192,7 +197,11 @@ export const OnboardingView: React.FC<Props> = ({ uid, onCreated }) => {
           </div>
         </form>
 
-        {error && <p className="text-sm text-rose-600 font-medium">{error}</p>}
+        {error && (
+          <p className="text-sm text-rose-300 bg-rose-500/12 border border-rose-500/35 rounded-lg px-3 py-2 font-medium">
+            {error}
+          </p>
+        )}
       </div>
     </div>
   );

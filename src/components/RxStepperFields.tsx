@@ -63,19 +63,17 @@ const CompactStepperCell: React.FC<CompactCellProps> = ({
   onStepUp,
   onStepDown,
   placeholder,
-  required,
   disabled,
 }) => {
   return (
     <div
-      className={`flex items-stretch bg-white border border-slate-300 rounded-lg overflow-hidden focus-within:border-amber-500 transition-colors ${
+      className={`flex items-stretch bg-[#050506] border border-[#D4AF37]/25 rounded-lg overflow-hidden focus-within:border-[#F5C451] transition-colors ${
         disabled ? 'opacity-50' : ''
       }`}
     >
       <input
         type="text"
         aria-label={label}
-        required={required}
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -89,16 +87,16 @@ const CompactStepperCell: React.FC<CompactCellProps> = ({
           }
         }}
         placeholder={placeholder}
-        className="w-full min-w-0 px-2 py-1.5 text-center font-mono tabular-nums text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-400 bg-transparent focus:outline-none"
+        className="w-full min-w-0 px-2 py-1.5 text-center font-mono tabular-nums text-xs sm:text-sm font-semibold text-white placeholder:text-slate-600 bg-transparent focus:outline-none"
       />
-      <div className="flex flex-col border-l border-slate-200 w-5 shrink-0 bg-slate-50">
+      <div className="flex flex-col border-l border-[#D4AF37]/20 w-5 shrink-0 bg-[#0B1018]">
         <button
           type="button"
           tabIndex={-1}
           disabled={disabled}
           onClick={onStepUp}
           aria-label={`Aumentar ${label}`}
-          className="flex-1 flex items-center justify-center text-slate-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer disabled:cursor-not-allowed"
+          className="flex-1 flex items-center justify-center text-slate-400 hover:text-[#F5C451] hover:bg-[#F5C451]/15 cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronUp className="w-3 h-3" />
         </button>
@@ -108,7 +106,7 @@ const CompactStepperCell: React.FC<CompactCellProps> = ({
           disabled={disabled}
           onClick={onStepDown}
           aria-label={`Diminuir ${label}`}
-          className="flex-1 flex items-center justify-center border-t border-slate-200 text-slate-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer disabled:cursor-not-allowed"
+          className="flex-1 flex items-center justify-center border-t border-[#D4AF37]/20 text-slate-400 hover:text-[#F5C451] hover:bg-[#F5C451]/15 cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronDown className="w-3 h-3" />
         </button>
@@ -196,19 +194,19 @@ export const RxCompactGrid: React.FC<RxCompactGridProps> = ({
     values: RxEyeValues,
     onChange: (field: keyof RxEyeValues, val: string) => void
   ) => (
-    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+    <div className="tech-inset border border-[#D4AF37]/20 rounded-lg p-3 space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-slate-900">
-          <strong className="text-amber-700">{eyeCode}</strong> · {eyeLabel}
+        <span className="text-xs font-semibold text-white">
+          <strong className={eyeCode === 'OD' ? 'text-[#F5C451]' : 'text-slate-200'}>{eyeCode}</strong> · {eyeLabel}
         </span>
-        <span className="text-[11px] font-mono tabular-nums text-slate-500">
+        <span className="text-[11px] font-mono tabular-nums text-slate-400">
           {values.esf || '0,00'} / {values.cil || '0,00'}
         </span>
       </div>
       <div className="grid grid-cols-3 gap-2">
         {visibleFields.map((f) => (
           <div key={f.key} className="space-y-1">
-            <label className="block text-[10px] font-medium text-slate-500">
+            <label className="block text-[10px] font-medium text-slate-400">
               {f.short}
             </label>
             <CompactStepperCell
@@ -229,14 +227,14 @@ export const RxCompactGrid: React.FC<RxCompactGridProps> = ({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-slate-500">
+        <span className="text-xs font-medium text-slate-400">
           Digite os graus ou use as setas ↑↓
         </span>
         {onCopyOdToOe && (
           <button
             type="button"
             onClick={onCopyOdToOe}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#F5C451] hover:underline cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" />
             <span>Copiar OD → OE</span>
@@ -245,7 +243,7 @@ export const RxCompactGrid: React.FC<RxCompactGridProps> = ({
       </div>
 
       {/* Tabela enxuta Desktop */}
-      <div className="hidden md:block bg-slate-50 border border-slate-200 rounded-lg p-3">
+      <div className="hidden md:block tech-inset border border-[#D4AF37]/20 rounded-lg p-3">
         <div
           className={`grid gap-2 items-center ${
             showAdd
@@ -253,18 +251,18 @@ export const RxCompactGrid: React.FC<RxCompactGridProps> = ({
               : 'grid-cols-[44px_repeat(5,minmax(0,1fr))]'
           }`}
         >
-          <span className="text-[11px] font-semibold text-slate-500">Olho</span>
+          <span className="text-[11px] font-semibold text-slate-400">Olho</span>
           {visibleFields.map((f) => (
             <span
               key={f.key}
-              className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 text-center"
+              className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 text-center"
             >
               {f.short}
             </span>
           ))}
 
           {/* Linha OD */}
-          <span className="text-xs font-bold text-amber-700">OD</span>
+          <span className="text-xs font-bold text-[#F5C451]">OD</span>
           {visibleFields.map((f) => (
             <CompactStepperCell
               key={`od-${f.key}`}
@@ -279,7 +277,7 @@ export const RxCompactGrid: React.FC<RxCompactGridProps> = ({
           ))}
 
           {/* Linha OE */}
-          <span className="text-xs font-bold text-slate-700">OE</span>
+          <span className="text-xs font-bold text-slate-200">OE</span>
           {visibleFields.map((f) => (
             <CompactStepperCell
               key={`oe-${f.key}`}
@@ -322,15 +320,15 @@ export const RxEyeCard: React.FC<RxEyeCardProps> = ({
   const fields = showAdd ? EYE_FIELDS : EYE_FIELDS.filter((f) => f.key !== 'add');
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
-      <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-        <span className="text-xs font-semibold text-slate-900">
-          <strong className={eyeBadge === 'OD' ? 'text-amber-700' : 'text-slate-700'}>
+    <div className="rounded-lg border border-[#D4AF37]/20 tech-inset p-3 space-y-2.5">
+      <div className="flex items-center justify-between border-b border-[#D4AF37]/20 pb-1.5">
+        <span className="text-xs font-semibold text-white">
+          <strong className={eyeBadge === 'OD' ? 'text-[#F5C451]' : 'text-slate-200'}>
             {eyeBadge}
           </strong>{' '}
           · {eyeLabel}
         </span>
-        <span className="text-[11px] font-mono tabular-nums text-slate-500">
+        <span className="text-[11px] font-mono tabular-nums text-slate-400">
           {values.esf || '0,00'} / {values.cil || '0,00'}
         </span>
       </div>
@@ -339,13 +337,13 @@ export const RxEyeCard: React.FC<RxEyeCardProps> = ({
         {fields.map((f) => (
           <div key={f.key} className="space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-[10px] font-medium text-slate-500">{f.short}</label>
+              <label className="text-[10px] font-medium text-slate-400">{f.short}</label>
               <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => onChange(f.key, f.stepDown(values[f.key]))}
                   aria-label={`Diminuir ${eyeBadge} ${f.short}`}
-                  className="p-0.5 text-slate-500 hover:text-amber-700 cursor-pointer"
+                  className="p-0.5 text-slate-400 hover:text-[#F5C451] cursor-pointer"
                 >
                   <Minus className="w-3 h-3" />
                 </button>
@@ -353,7 +351,7 @@ export const RxEyeCard: React.FC<RxEyeCardProps> = ({
                   type="button"
                   onClick={() => onChange(f.key, f.stepUp(values[f.key]))}
                   aria-label={`Aumentar ${eyeBadge} ${f.short}`}
-                  className="p-0.5 text-slate-500 hover:text-amber-700 cursor-pointer"
+                  className="p-0.5 text-slate-400 hover:text-[#F5C451] cursor-pointer"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
@@ -361,11 +359,10 @@ export const RxEyeCard: React.FC<RxEyeCardProps> = ({
             </div>
             <input
               type="text"
-              required={f.required}
               value={values[f.key]}
               onChange={(e) => onChange(f.key, e.target.value)}
               placeholder={f.placeholder}
-              className="w-full px-2 py-1.5 text-center font-mono tabular-nums text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:border-amber-500"
+              className="w-full px-2 py-1.5 text-center font-mono tabular-nums text-xs font-semibold text-white bg-[#050506] border border-[#D4AF37]/25 placeholder:text-slate-600 rounded-md focus:outline-none focus:border-[#F5C451]"
             />
           </div>
         ))}

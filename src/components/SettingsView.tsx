@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Building2, Users, MessageCircle, Plus, Check } from 'lucide-react';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
+import { useToast } from '../lib/toast';
 import {
   ROLE_LABELS,
   Shop,
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
+  const { notify } = useToast();
   const [shopName, setShopName] = useState(shop.name);
   const [cnpj, setCnpj] = useState(shop.cnpj || '');
   const [phone, setPhone] = useState(shop.phone || '');
@@ -36,8 +38,18 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
   const [newStaffStore, setNewStaffStore] = useState(stores[0]?.id || 'store_matriz');
   const [newStaffComm, setNewStaffComm] = useState('5');
 
+  useEffect(() => {
+    if (stores.length > 0 && !stores.some((s) => s.id === newStaffStore)) {
+      setNewStaffStore(stores[0].id);
+    }
+  }, [stores, newStaffStore]);
+
   const handleSaveShop = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!shopName.trim()) {
+      notify('Informe o nome da ótica.', 'error');
+      return;
+    }
     try {
       await updateDoc(doc(db, 'shops', shop.id), {
         name: shopName.trim().slice(0, 80) || 'IDEAL ÓTICA',
@@ -49,15 +61,20 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
         updatedAt: serverTimestamp(),
       });
       setSavedFlag(true);
+      notify('Configurações da ótica salvas!');
       setTimeout(() => setSavedFlag(false), 2000);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}`);
     }
   };
 
   const handleAddStore = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStoreName.trim()) return;
+    if (!newStoreName.trim()) {
+      notify('Informe o nome da filial.', 'error');
+      return;
+    }
     const storeId = makeSafeId('store');
     try {
       await setDoc(doc(db, 'shops', shop.id, 'stores', storeId), {
@@ -70,17 +87,22 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      notify('Unidade adicionada!');
       setNewStoreName('');
       setNewStoreCity('');
       setNewStoreAddress('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/stores`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/stores`);
     }
   };
 
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStaffName.trim()) return;
+    if (!newStaffName.trim()) {
+      notify('Informe o nome do colaborador.', 'error');
+      return;
+    }
     const staffId = makeSafeId('staff');
     try {
       await setDoc(doc(db, 'shops', shop.id, 'staff', staffId), {
@@ -93,10 +115,12 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      notify('Colaborador adicionado!');
       setNewStaffName('');
       setNewStaffComm('5');
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/staff`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/staff`);
     }
   };
 
@@ -106,21 +130,23 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
         active: !member.active,
         updatedAt: serverTimestamp(),
       });
+      notify(member.active ? 'Colaborador inativado.' : 'Colaborador reativado.', 'info');
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/staff/${member.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/staff/${member.id}`);
     }
   };
 
   const inputClass =
-    'w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500';
+    'w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]';
 
   return (
     <div className="space-y-6 ideal-pop">
       <div>
-        <h1 className="font-display text-2xl font-bold text-[#090B0E]">
+        <h1 className="font-display text-2xl font-bold text-white">
           Lojas, Equipe e Configurações
         </h1>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-slate-400">
           Gerencie unidade, funções dos colaboradores, comissões e mensagens de WhatsApp.
         </p>
       </div>
@@ -128,12 +154,13 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
       {/* Dados da Ótica & Modelos WhatsApp */}
       <form
         onSubmit={handleSaveShop}
-        className="tech-surface tech-reticle border border-slate-200 rounded-xl p-6 space-y-5"
+        noValidate
+        className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl p-6 space-y-5"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <MessageCircle className="w-4 h-4 text-amber-600" />
-            <h2 className="font-display text-base font-semibold text-[#090B0E]">
+            <MessageCircle className="w-4 h-4 text-[#F5C451]" />
+            <h2 className="font-display text-base font-semibold text-white">
               Dados da Ótica e Modelos de WhatsApp
             </h2>
           </div>
@@ -148,7 +175,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
 
         <div className="grid sm:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
+            <label className="block text-xs font-medium text-slate-300 mb-1">
               Nome da ótica
             </label>
             <input
@@ -160,7 +187,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">CNPJ</label>
+            <label className="block text-xs font-medium text-slate-300 mb-1">CNPJ</label>
             <input
               maxLength={24}
               value={cnpj}
@@ -169,7 +196,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
+            <label className="block text-xs font-medium text-slate-300 mb-1">
               WhatsApp principal
             </label>
             <input
@@ -182,12 +209,12 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs text-slate-500">
-            Mensagens automáticas principais no WhatsApp: <strong className="text-slate-800">Aniversário</strong> e <strong className="text-slate-800">Revisão Anual</strong>.
+          <p className="text-xs text-slate-400">
+            Mensagens automáticas principais no WhatsApp: <strong className="text-white">Aniversário</strong> e <strong className="text-white">Revisão Anual</strong>.
           </p>
           <div className="grid sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
                 Aniversário ({'{cliente}'}, {'{otica}'})
               </label>
               <textarea
@@ -195,11 +222,11 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
                 maxLength={400}
                 value={tplBirthday}
                 onChange={(e) => setTplBirthday(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 text-xs bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
                 Revisão Anual ({'{cliente}'}, {'{otica}'})
               </label>
               <textarea
@@ -207,11 +234,11 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
                 maxLength={400}
                 value={tplRenewal}
                 onChange={(e) => setTplRenewal(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 text-xs bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
                 OS Pronta (Opcional) ({'{cliente}'}, {'{os}'}, {'{loja}'}, {'{saldo}'})
               </label>
               <textarea
@@ -219,7 +246,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
                 maxLength={400}
                 value={tplReady}
                 onChange={(e) => setTplReady(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 text-xs bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
               />
             </div>
           </div>
@@ -228,22 +255,22 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
 
       {/* Unidades & Equipe */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="tech-surface border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-amber-600" />
-            <h2 className="font-display text-base font-semibold text-[#090B0E]">
+            <Building2 className="w-4 h-4 text-[#F5C451]" />
+            <h2 className="font-display text-base font-semibold text-white">
               Unidade / Loja ({stores.length})
             </h2>
           </div>
 
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-white/10">
             {stores.map((st) => (
               <div key={st.id} className="py-2.5 flex items-center justify-between text-sm">
                 <div>
-                  <p className="font-semibold text-slate-900">
+                  <p className="font-semibold text-white">
                     {st.name} {st.isMatrix ? '· Matriz' : ''}
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-400">
                     {st.address || st.city || 'Loja única'}
                   </p>
                 </div>
@@ -251,8 +278,8 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             ))}
           </div>
 
-          <form onSubmit={handleAddStore} className="pt-3 border-t border-slate-200 space-y-2.5">
-            <p className="text-xs font-medium text-slate-700">Adicionar nova unidade (se expandir)</p>
+          <form onSubmit={handleAddStore} noValidate className="pt-3 border-t border-[#D4AF37]/20 space-y-2.5">
+            <p className="text-xs font-medium text-slate-300">Adicionar nova unidade (se expandir)</p>
             <div className="grid sm:grid-cols-2 gap-2">
               <input
                 required
@@ -276,7 +303,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
                 value={newStoreAddress}
                 onChange={(e) => setNewStoreAddress(e.target.value)}
                 placeholder="Endereço completo"
-                className="flex-1 px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                className="flex-1 px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
               />
               <button
                 type="submit"
@@ -289,29 +316,29 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
           </form>
         </div>
 
-        <div className="tech-surface border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-amber-600" />
-            <h2 className="font-display text-base font-semibold text-[#090B0E]">
+            <Users className="w-4 h-4 text-[#F5C451]" />
+            <h2 className="font-display text-base font-semibold text-white">
               Equipe e Funções ({staff.length})
             </h2>
           </div>
 
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-white/10">
             {staff.map((m) => (
               <div key={m.id} className="py-2.5 flex items-center justify-between text-sm">
                 <div>
-                  <p className={`font-semibold ${m.active ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
+                  <p className={`font-semibold ${m.active ? 'text-white' : 'text-slate-500 line-through'}`}>
                     {m.name}
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-400">
                     {ROLE_LABELS[m.role]} · Comissão {m.commissionRate}%
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => toggleStaffActive(m)}
-                  className="text-xs font-semibold text-slate-600 hover:text-amber-700 cursor-pointer"
+                  className="text-xs font-semibold text-slate-400 hover:text-[#F5C451] cursor-pointer"
                 >
                   {m.active ? 'Inativar' : 'Reativar'}
                 </button>
@@ -319,8 +346,8 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             ))}
           </div>
 
-          <form onSubmit={handleAddStaff} className="pt-3 border-t border-slate-200 space-y-2.5">
-            <p className="text-xs font-medium text-slate-700">Adicionar colaborador</p>
+          <form onSubmit={handleAddStaff} noValidate className="pt-3 border-t border-[#D4AF37]/20 space-y-2.5">
+            <p className="text-xs font-medium text-slate-300">Adicionar colaborador</p>
             <div className="grid sm:grid-cols-2 gap-2">
               <input
                 required
@@ -346,7 +373,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
               <select
                 value={newStaffStore}
                 onChange={(e) => setNewStaffStore(e.target.value)}
-                className="flex-1 px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                className="flex-1 px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
               >
                 {stores.map((st) => (
                   <option key={st.id} value={st.id}>
@@ -362,7 +389,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
                 value={newStaffComm}
                 onChange={(e) => setNewStaffComm(e.target.value)}
                 placeholder="% Com."
-                className="w-24 px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                className="w-24 px-3 py-2 text-sm font-mono bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
               />
               <button
                 type="submit"

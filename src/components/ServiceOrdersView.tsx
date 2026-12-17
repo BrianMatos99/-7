@@ -19,7 +19,7 @@ import {
   Ban,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { BRAND_LOGO_URL } from '../App';
 import { IdealBrandMark } from './IdealBrandMark';
@@ -293,7 +293,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
       notify(`${lensometryOrder.orderNumber} aprovada na conferência óptica e pronta p/ retirada!`);
       setLensometryOrder(null);
     } catch (err) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(err), 'error');
+      logFirestoreError(
         err,
         OperationType.UPDATE,
         `shops/${shop.id}/serviceOrders/${lensometryOrder.id}`
@@ -308,8 +309,23 @@ export const ServiceOrdersView: React.FC<Props> = ({
     e.preventDefault();
     if (!editingOrder || actionLockRef.current) return;
 
-    if (editingOrder.status === 'entregue' && oStatus !== 'entregue' && oStatus !== 'garantia') {
-      notify('O.S. já entregue só pode avançar para "Garantia / Refação".', 'error');
+    if (editingOrder.status === 'entregue' && oStatus !== 'garantia') {
+      notify(
+        'O.S. já entregue está bloqueada para alteração. Para retrabalho, selecione a etapa "Garantia / Refação".',
+        'error'
+      );
+      return;
+    }
+
+    if (!oFrameDesc.trim() || !oLensDesc.trim()) {
+      notify('Informe a descrição da armação e da lente antes de salvar.', 'error');
+      return;
+    }
+
+    const totalNum = Math.max(0, Number(oTotal) || 0);
+    const depositNum = Math.max(0, Number(oDeposit) || 0);
+    if (depositNum > totalNum && totalNum > 0) {
+      notify('A entrada não pode ser maior que o valor total da O.S.', 'error');
       return;
     }
 
@@ -329,6 +345,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
       return;
     }
 
+    const resolvedStoreId = oStoreId || stores[0]?.id || 'store_matriz';
     const seller = staff.find((s) => s.id === oSellerId);
     const nextHistory =
       oStatus !== editingOrder.status
@@ -343,15 +360,15 @@ export const ServiceOrdersView: React.FC<Props> = ({
     setSaving(true);
     try {
       await updateDoc(doc(db, 'shops', shop.id, 'serviceOrders', editingOrder.id), {
-        storeId: oStoreId,
+        storeId: resolvedStoreId,
         prescriptionId: oRxId,
         prescriptionSummary: editingOrder.prescriptionSummary || '',
         sellerId: seller?.id || '',
         sellerName: (seller?.name || '').slice(0, 80),
         assemblerName: oAssemblerName.trim().slice(0, 80),
-        frameDescription: (oFrameDesc || 'Armação própria').slice(0, 120),
+        frameDescription: (oFrameDesc.trim() || 'Armação própria').slice(0, 120),
         frameProductId: editingOrder.frameProductId || '',
-        lensDescription: (oLensDesc || 'Lente oftálmica').slice(0, 160),
+        lensDescription: (oLensDesc.trim() || 'Lente oftálmica').slice(0, 160),
         treatments: oTreatments.trim().slice(0, 120),
         assemblyType: oAssemblyType,
         labName: oLabName.trim().slice(0, 80),
@@ -359,8 +376,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
         dueDate: oDueDate.slice(0, 12),
         status: oStatus,
         stageHistory: nextHistory,
-        totalAmount: Math.max(0, Number(oTotal) || 0),
-        depositAmount: Math.max(0, Number(oDeposit) || 0),
+        totalAmount: totalNum,
+        depositAmount: depositNum,
         whatsappNotified: editingOrder.whatsappNotified,
         notes: oNotes.trim().slice(0, 400),
         updatedAt: serverTimestamp(),
@@ -368,7 +385,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
       notify(`${editingOrder.orderNumber} atualizada!`);
       setEditingOrder(null);
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.UPDATE,
         `shops/${shop.id}/serviceOrders/${editingOrder.id}`
@@ -420,7 +438,14 @@ export const ServiceOrdersView: React.FC<Props> = ({
           frameReserved: false,
           updatedAt: serverTimestamp(),
         });
-        if (prod && prod.category !== 'servico') {
+        if (
+          prod &&
+          prod.category !== 'servico' &&
+          prod.createdAt &&
+          prod.barcode &&
+          prod.sku &&
+          prod.storeId
+        ) {
           const nextStock = !order.stockDeducted
             ? Math.max(0, prod.stockQty - 1)
             : prod.stockQty;
@@ -447,7 +472,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
           : `${order.orderNumber} movida para "${OS_STATUS_LABELS[nextStatus]}".`
       );
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.UPDATE,
         `shops/${shop.id}/serviceOrders/${order.id}`
@@ -477,7 +503,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
       });
       notify(`${order.orderNumber} retornada para "${OS_STATUS_LABELS[prevStatus]}".`, 'info');
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.UPDATE,
         `shops/${shop.id}/serviceOrders/${order.id}`
@@ -516,7 +543,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
       });
       notify(`${order.orderNumber} marcada como Garantia / Refação.`, 'info');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `shops/${shop.id}/serviceOrders/${order.id}`);
+      notify(getFriendlyFirestoreError(err), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `shops/${shop.id}/serviceOrders/${order.id}`);
     } finally {
       actionLockRef.current = false;
     }
@@ -541,7 +569,14 @@ export const ServiceOrdersView: React.FC<Props> = ({
       });
       if (order.frameProductId && order.frameReserved && !order.stockDeducted) {
         const prod = products.find((p) => p.id === order.frameProductId);
-        if (prod && prod.category !== 'servico') {
+        if (
+          prod &&
+          prod.category !== 'servico' &&
+          prod.createdAt &&
+          prod.barcode &&
+          prod.sku &&
+          prod.storeId
+        ) {
           batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
             reservedQty: Math.max(0, (prod.reservedQty || 0) - 1),
             updatedAt: serverTimestamp(),
@@ -559,7 +594,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
       notify(`${order.orderNumber} cancelada e reserva liberada.`, 'info');
       setEditingOrder(null);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `shops/${shop.id}/serviceOrders/${order.id}`);
+      notify(getFriendlyFirestoreError(err), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `shops/${shop.id}/serviceOrders/${order.id}`);
     } finally {
       setSaving(false);
       actionLockRef.current = false;
@@ -577,11 +613,18 @@ export const ServiceOrdersView: React.FC<Props> = ({
         !deleteConfirmOrder.stockDeducted
       ) {
         const prod = products.find((p) => p.id === deleteConfirmOrder.frameProductId);
-        if (prod && prod.category !== 'servico') {
+        if (
+          prod &&
+          prod.category !== 'servico' &&
+          prod.createdAt &&
+          prod.barcode &&
+          prod.sku &&
+          prod.storeId
+        ) {
           await updateDoc(doc(db, 'shops', shop.id, 'products', prod.id), {
             reservedQty: Math.max(0, (prod.reservedQty || 0) - 1),
             updatedAt: serverTimestamp(),
-          });
+          }).catch(() => undefined);
         }
       }
       await deleteDoc(doc(db, 'shops', shop.id, 'serviceOrders', deleteConfirmOrder.id));
@@ -595,7 +638,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
       notify(`${deleteConfirmOrder.orderNumber} excluída pelo gerente.`, 'info');
       setDeleteConfirmOrder(null);
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.DELETE,
         `shops/${shop.id}/serviceOrders/${deleteConfirmOrder.id}`
@@ -631,10 +675,12 @@ export const ServiceOrdersView: React.FC<Props> = ({
         shop={shop}
         stores={stores}
         staff={staff}
+        activeStaff={activeStaff}
         customers={customers}
         prescriptions={prescriptions}
         products={products}
         ordersCount={orders.length}
+        existingOrderNumbers={orders.map((o) => o.orderNumber)}
         activeStoreId={activeStoreId}
         initialCustomer={initialCustomer}
         initialPrescription={initialRx}
@@ -650,12 +696,12 @@ export const ServiceOrdersView: React.FC<Props> = ({
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 no-print">
         <div>
-          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
+          <h1 className="font-display text-2xl font-bold text-white">
             {viewMode === 'table'
               ? 'Pedidos e Ordens de Serviço'
               : 'Etapas O.S., Laboratório & Lensômetro'}
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-slate-400">
             Fluxo ótico: Orçamento → Aguardando Lab → Em Montagem → Conferência Técnica → Pronto p/ Retirada → Entregue.
           </p>
         </div>
@@ -683,14 +729,14 @@ export const ServiceOrdersView: React.FC<Props> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar OS, cliente, armação ou cód..."
-              className="w-full pl-9 pr-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+              className="w-full pl-9 pr-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
             />
           </div>
 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+            className="px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
           >
             <option value="all">Todas as etapas</option>
             {OS_STATUS_ORDER.map((st) => (
@@ -703,14 +749,14 @@ export const ServiceOrdersView: React.FC<Props> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg w-fit">
+        <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg w-fit">
           <button
             type="button"
             onClick={() => setViewMode('pipeline')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ideal-pill-pop ${
               viewMode === 'pipeline'
-                ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'tech-nav-active font-semibold shadow-xs'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
             }`}
           >
             Quadro por Etapas (6)
@@ -720,8 +766,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
             onClick={() => setViewMode('table')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ideal-pill-pop ${
               viewMode === 'table'
-                ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'tech-nav-active font-semibold shadow-xs'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
             }`}
           >
             Lista Detalhada
@@ -743,19 +789,19 @@ export const ServiceOrdersView: React.FC<Props> = ({
               return (
                 <div
                   key={stage}
-                  className="tech-surface tech-reticle border border-slate-200 rounded-xl p-3 space-y-3"
+                  className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl p-3 space-y-3"
                 >
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                    <span className="font-display text-xs font-bold uppercase tracking-wide text-[#090B0E]">
+                  <div className="flex items-center justify-between border-b border-[#D4AF37]/20 pb-2">
+                    <span className="font-display text-xs font-bold uppercase tracking-wide text-white">
                       {OS_STATUS_LABELS[stage]}
                     </span>
-                    <span className="font-mono text-xs font-bold text-amber-700 tabular-nums">
+                    <span className="font-mono text-xs font-bold text-[#F5C451] tabular-nums">
                       {stageOrders.length}
                     </span>
                   </div>
 
                   {stageOrders.length === 0 ? (
-                    <p className="text-xs text-slate-400 py-4 text-center">Sem pedidos</p>
+                    <p className="text-xs text-slate-500 py-4 text-center">Sem pedidos</p>
                   ) : (
                     <div className="space-y-2.5">
                       {stageOrders.map((order) => {
@@ -774,19 +820,19 @@ export const ServiceOrdersView: React.FC<Props> = ({
                         return (
                           <div
                             key={order.id}
-                            className="tech-inset border border-slate-200 rounded-lg p-2.5 space-y-2 hover:border-amber-500/60 transition-colors ideal-card-pop"
+                            className="tech-inset border border-[#D4AF37]/20 rounded-lg p-2.5 space-y-2 hover:border-[#F5C451]/50 transition-colors ideal-card-pop"
                           >
                             <div className="flex items-center justify-between gap-1 text-[11px]">
-                              <span className="font-mono font-bold text-amber-700 tabular-nums">
+                              <span className="font-mono font-bold text-[#F5C451] tabular-nums">
                                 {order.orderNumber}
                               </span>
                               <span
                                 className={`inline-flex items-center gap-1 font-mono tabular-nums ${
                                   isOverdue
-                                    ? 'text-rose-600 font-semibold'
+                                    ? 'text-rose-400 font-semibold'
                                     : isDueToday
-                                    ? 'text-amber-700 font-semibold'
-                                    : 'text-slate-500'
+                                    ? 'text-[#F5C451] font-semibold'
+                                    : 'text-slate-400'
                                 }`}
                               >
                                 {isOverdue ? (
@@ -803,68 +849,75 @@ export const ServiceOrdersView: React.FC<Props> = ({
                             </div>
 
                             <div>
-                              <p className="text-xs font-semibold text-slate-900 truncate">
+                              <p className="text-xs font-semibold text-white truncate">
                                 {order.customerName}
                               </p>
-                              <p className="text-[11px] text-slate-700 truncate">
+                              <p className="text-[11px] text-slate-300 truncate">
                                 {order.frameDescription}
                                 {order.frameReserved && !order.stockDeducted ? ' · Res.' : ''}
                               </p>
-                              <p className="text-[11px] text-slate-500 truncate">
+                              <p className="text-[11px] text-slate-400 truncate">
                                 {order.lensDescription}
                               </p>
                               {order.prescriptionSummary && (
-                                <p className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
+                                <p className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
                                   {order.prescriptionSummary}
                                 </p>
                               )}
                             </div>
 
-                            <div className="text-[11px] text-slate-500 flex items-center justify-between">
+                            <div className="text-[11px] text-slate-400 flex items-center justify-between">
                               <span className="truncate">
                                 {order.assemblyType === 'montagem_propria'
                                   ? 'Oficina própria'
                                   : `Lab: ${order.labName || 'Externo'}`}
                               </span>
-                              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                              <span className="font-mono font-semibold text-white tabular-nums">
                                 {formatBRL(order.totalAmount)}
                               </span>
                             </div>
 
                             <div className="flex items-center justify-between gap-1 text-[10px]">
                               {isPaid ? (
-                                <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                                <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                                   <CheckCircle2 className="w-3 h-3" />
                                   Financeiro OK
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                                <span className="inline-flex items-center gap-1 text-[#F5C451] font-medium">
                                   <Banknote className="w-3 h-3" />
                                   Caixa Pend.
                                 </span>
                               )}
                               {remaining > 0 && (
-                                <span className="font-mono text-amber-700 tabular-nums">
+                                <span className="font-mono text-[#F5C451] tabular-nums">
                                   Saldo {formatBRL(remaining)}
                                 </span>
                               )}
                             </div>
 
+                            {order.paymentMethod === 'crediario' && (
+                              <div className="text-[10px] font-mono text-slate-300 bg-[#F5C451]/10 border border-[#F5C451]/30 rounded px-1.5 py-0.5 tabular-nums">
+                                Crediário {order.installmentsCount || 1}x · Completo{' '}
+                                <strong className="text-[#F5C451]">{formatBRL(order.totalAmount)}</strong>
+                              </div>
+                            )}
+
                             {order.lensometryChecked && (
-                              <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
+                              <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded px-1.5 py-0.5">
                                 <ShieldCheck className="w-3 h-3" />
                                 <span>Lensômetro OK</span>
                               </div>
                             )}
 
-                            <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-slate-200">
+                            <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-[#D4AF37]/20">
                               {stageIdx > 0 && !isTerminal && (
                                 <button
                                   type="button"
                                   onClick={() => revertStatus(order)}
                                   title="Recuar para etapa anterior"
                                   aria-label={`Recuar etapa da ${order.orderNumber}`}
-                                  className="p-1 text-xs text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded hover:bg-slate-50 cursor-pointer"
+                                  className="p-1 text-xs text-slate-300 hover:text-white bg-white/[0.04] border border-[#D4AF37]/25 rounded hover:bg-white/[0.08] cursor-pointer"
                                 >
                                   <ArrowLeft className="w-3 h-3" />
                                 </button>
@@ -882,7 +935,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                   }
                                   className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded cursor-pointer ${
                                     needsPaymentFirst
-                                      ? 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
+                                      ? 'bg-[#F5C451]/12 text-[#F5C451] border border-[#F5C451]/40 hover:bg-[#F5C451]/20'
                                       : 'tech-btn-gold'
                                   }`}
                                 >
@@ -905,7 +958,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={() => markWhatsappNotified(order)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded hover:bg-emerald-500/20"
                                   title="Notificar cliente no WhatsApp que está pronto"
                                 >
                                   <MessageCircle className="w-3 h-3" />
@@ -916,7 +969,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleOpenWarranty(order)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded hover:bg-amber-100 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded hover:bg-[#F5C451]/20 cursor-pointer"
                                   title="Acionar Garantia / Refação"
                                 >
                                   <RotateCcw className="w-3 h-3" />
@@ -926,7 +979,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => openEditModal(order)}
-                                className="px-1.5 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                                className="px-1.5 py-1 text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer"
                               >
                                 Detalhes
                               </button>
@@ -935,7 +988,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                 onClick={() => setPrintOrder(order)}
                                 title="Imprimir Ficha de Montagem"
                                 aria-label={`Imprimir ${order.orderNumber}`}
-                                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                                className="p-1 text-slate-400 hover:text-white cursor-pointer"
                               >
                                 <Printer className="w-3.5 h-3.5" />
                               </button>
@@ -945,7 +998,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                   onClick={() => onSendOrderToPOS(order)}
                                   title="Cobrar no PDV"
                                   aria-label={`Cobrar ${order.orderNumber} no PDV`}
-                                  className="p-1 text-amber-700 hover:text-[#090B0E] cursor-pointer"
+                                  className="p-1 text-[#F5C451] hover:text-white cursor-pointer"
                                 >
                                   <ShoppingBag className="w-3.5 h-3.5" />
                                 </button>
@@ -956,7 +1009,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                   onClick={() => setDeleteConfirmOrder(order)}
                                   title="Excluir OS (somente Gerente)"
                                   aria-label={`Excluir ${order.orderNumber}`}
-                                  className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer ml-auto"
+                                  className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer ml-auto"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -974,8 +1027,8 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
           {/* Garantias e Cancelamentos */}
           {filteredOrders.some((o) => o.status === 'garantia' || o.status === 'cancelado') && (
-            <div className="tech-surface border border-slate-200 rounded-xl p-4 space-y-2.5">
-              <h3 className="font-display text-xs font-bold uppercase tracking-wider text-slate-600">
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-2.5">
+              <h3 className="font-display text-xs font-bold uppercase tracking-wider text-slate-300">
                 Garantia / Refação e Canceladas
               </h3>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -984,20 +1037,20 @@ export const ServiceOrdersView: React.FC<Props> = ({
                   .map((order) => (
                     <div
                       key={order.id}
-                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs"
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-[#D4AF37]/20 tech-inset text-xs"
                     >
                       <div className="min-w-0">
-                        <p className="font-mono font-bold text-[#090B0E]">
+                        <p className="font-mono font-bold text-white">
                           {order.orderNumber} · {OS_STATUS_LABELS[order.status]}
                         </p>
-                        <p className="text-slate-600 truncate">
+                        <p className="text-slate-400 truncate">
                           {order.customerName} · {order.frameDescription}
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => openEditModal(order)}
-                        className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded cursor-pointer shrink-0"
+                        className="px-2 py-1 text-[11px] font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded hover:bg-white/[0.1] cursor-pointer shrink-0"
                       >
                         Ver
                       </button>
@@ -1009,15 +1062,15 @@ export const ServiceOrdersView: React.FC<Props> = ({
         </div>
       ) : (
         /* Visualização Lista */
-        <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden no-print">
+        <div className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden no-print">
           {filteredOrders.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
+            <div className="p-10 text-center text-sm text-slate-400">
               Nenhuma ordem de serviço encontrada.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
+                <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                   <tr>
                     <th className="text-left font-semibold px-4 py-2.5">OS</th>
                     <th className="text-left font-semibold px-4 py-2.5">Cliente</th>
@@ -1028,7 +1081,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     <th className="text-right font-semibold px-4 py-2.5">Ações</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-white/10">
                   {filteredOrders.map((order) => {
                     const isPaid = isOrderPaidInFinance(order, sales);
                     const nextStage = getNextStage(order.status);
@@ -1038,37 +1091,37 @@ export const ServiceOrdersView: React.FC<Props> = ({
                       FINANCE_REQUIRED_STAGES.includes(nextStage) &&
                       !isPaid;
                     return (
-                      <tr key={order.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-mono text-xs font-bold text-amber-700 tabular-nums">
+                      <tr key={order.id} className="hover:bg-white/[0.03]">
+                        <td className="px-4 py-3 font-mono text-xs font-bold text-[#F5C451] tabular-nums">
                           {order.orderNumber}
                         </td>
                         <td className="px-4 py-3">
-                          <p className="font-semibold text-slate-900">{order.customerName}</p>
-                          <p className="text-xs font-mono text-slate-500 tabular-nums">
+                          <p className="font-semibold text-white">{order.customerName}</p>
+                          <p className="text-xs font-mono text-slate-400 tabular-nums">
                             Entrega {formatDateBR(order.dueDate)}
                           </p>
                         </td>
                         <td className="px-4 py-3 max-w-xs">
-                          <p className="text-slate-800 truncate">{order.frameDescription}</p>
-                          <p className="text-xs text-slate-500 truncate">{order.lensDescription}</p>
+                          <p className="text-slate-200 truncate">{order.frameDescription}</p>
+                          <p className="text-xs text-slate-400 truncate">{order.lensDescription}</p>
                         </td>
                         <td className="px-4 py-3 text-xs">
                           {isPaid ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                            <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               Registrado
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                            <span className="inline-flex items-center gap-1 text-[#F5C451] font-medium">
                               <Banknote className="w-3.5 h-3.5" />
                               Pendente
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-xs font-medium text-slate-700">
+                        <td className="px-4 py-3 text-xs font-medium text-slate-300">
                           {OS_STATUS_LABELS[order.status]}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-white tabular-nums">
                           {formatBRL(order.totalAmount)}
                         </td>
                         <td className="px-4 py-3 text-right">
@@ -1082,7 +1135,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 onClick={() => markWhatsappNotified(order)}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded"
                               >
                                 <MessageCircle className="w-3 h-3" />
                                 <span>Avisar</span>
@@ -1096,7 +1149,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                 }
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded cursor-pointer whitespace-nowrap ${
                                   needsPaymentFirst
-                                    ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                                    ? 'bg-[#F5C451]/12 text-[#F5C451] border border-[#F5C451]/40'
                                     : 'tech-btn-gold'
                                 }`}
                               >
@@ -1112,7 +1165,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => openEditModal(order)}
-                              className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                              className="text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
                             >
                               Editar
                             </button>
@@ -1120,7 +1173,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                               type="button"
                               onClick={() => setPrintOrder(order)}
                               title="Imprimir Ficha"
-                              className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                              className="p-1 text-slate-400 hover:text-white cursor-pointer"
                             >
                               <Printer className="w-3.5 h-3.5" />
                             </button>
@@ -1129,7 +1182,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                 type="button"
                                 onClick={() => setDeleteConfirmOrder(order)}
                                 title="Excluir OS (Gerente)"
-                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1148,44 +1201,44 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
       {/* Modal Editar OS */}
       {editingOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto no-print">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-xl w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto no-print">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl max-w-xl w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 Editar {editingOrder.orderNumber} — {editingOrder.customerName}
               </h3>
               <button
                 type="button"
                 onClick={() => setEditingOrder(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {editingOrder.frameDamageChecklist && (
-              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                <strong>Estado da armação própria:</strong> {editingOrder.frameDamageChecklist}
+              <div className="p-2.5 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/35 text-xs text-slate-200">
+                <strong className="text-[#F5C451]">Estado da armação própria:</strong> {editingOrder.frameDamageChecklist}
               </div>
             )}
 
             {editingOrder.lensometrySummary && (
-              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-                <strong>Conferência Óptica ({editingOrder.lensometryCheckedBy || 'Bancada'}):</strong>{' '}
+              <div className="p-2.5 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-xs text-emerald-200">
+                <strong className="text-emerald-300">Conferência Óptica ({editingOrder.lensometryCheckedBy || 'Bancada'}):</strong>{' '}
                 {editingOrder.lensometrySummary}
               </div>
             )}
 
             {/* Banner de status financeiro obrigatório antes da montagem */}
             {isOrderPaidInFinance(editingOrder, sales) ? (
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-800">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <div className="p-3 rounded-lg bg-emerald-500/12 border border-emerald-500/35 flex items-center gap-2 text-xs text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
                 <span>Pagamento / crediário registrado no Financeiro. Liberação para Em Montagem permitida.</span>
               </div>
             ) : (
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800">
+              <div className="p-3 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/35 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200">
                 <div className="flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600" />
+                  <ShieldAlert className="w-4 h-4 shrink-0 text-[#F5C451]" />
                   <span>
                     Pagamento pendente no Caixa. Pela trava financeira, a O.S. não avança para Em Montagem sem registro no Caixa.
                   </span>
@@ -1204,10 +1257,31 @@ export const ServiceOrdersView: React.FC<Props> = ({
               </div>
             )}
 
-            <form onSubmit={handleSaveEdit} className="space-y-3">
+            {editingOrder.status === 'entregue' && (
+              <div className="p-2.5 rounded-lg tech-inset border border-[#D4AF37]/25 text-xs text-slate-300">
+                Esta O.S. já foi <strong className="text-white">Entregue</strong>. Pela regra de auditoria, ela não pode mais ser editada diretamente — para retrabalho ou refação, altere a etapa para <strong className="text-[#F5C451]">Garantia / Refação</strong>.
+              </div>
+            )}
+
+            {editingOrder.paymentMethod === 'crediario' && (
+              <div className="p-2.5 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/35 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200 font-mono tabular-nums">
+                <span>
+                  Crediário ({editingOrder.installmentsCount || 1}x) · Valor completo da O.S.:{' '}
+                  <strong className="text-[#F5C451]">{formatBRL(editingOrder.totalAmount)}</strong>
+                </span>
+                {editingOrder.depositAmount > 0 && (
+                  <span>
+                    Entrada {formatBRL(editingOrder.depositAmount)} · Saldo{' '}
+                    <strong className="text-white">{formatBRL(Math.max(0, editingOrder.totalAmount - editingOrder.depositAmount))}</strong>
+                  </span>
+                )}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveEdit} noValidate className="space-y-3">
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Armação
                   </label>
                   <input
@@ -1215,11 +1289,11 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     maxLength={120}
                     value={oFrameDesc}
                     onChange={(e) => setOFrameDesc(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Lente oftálmica
                   </label>
                   <input
@@ -1227,29 +1301,29 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     maxLength={160}
                     value={oLensDesc}
                     onChange={(e) => setOLensDesc(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Tratamentos
                   </label>
                   <input
                     maxLength={120}
                     value={oTreatments}
                     onChange={(e) => setOTreatments(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Etapa
                   </label>
                   <select
                     value={oStatus}
                     onChange={(e) => setOStatus(e.target.value as ServiceOrderStatus)}
                     disabled={editingOrder.status === 'cancelado'}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {OS_STATUS_ORDER.map((st) => (
                       <option key={st} value={st}>
@@ -1260,13 +1334,13 @@ export const ServiceOrdersView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Vendedor
                   </label>
                   <select
                     value={oSellerId}
                     onChange={(e) => setOSellerId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     <option value="">Balcão</option>
                     {sellers.map((s) => (
@@ -1277,40 +1351,40 @@ export const ServiceOrdersView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Previsão entrega
                   </label>
                   <input
                     type="date"
                     value={oDueDate}
                     onChange={(e) => setODueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Laboratório / Montagem
                   </label>
                   <input
                     maxLength={80}
                     value={oLabName}
                     onChange={(e) => setOLabName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Pedido no Lab
                   </label>
                   <input
                     maxLength={40}
                     value={oLabCode}
                     onChange={(e) => setOLabCode(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Total (R$)
                   </label>
                   <input
@@ -1319,11 +1393,11 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     min="0"
                     value={oTotal}
                     onChange={(e) => setOTotal(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Entrada (R$)
                   </label>
                   <input
@@ -1332,11 +1406,11 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     min="0"
                     value={oDeposit}
                     onChange={(e) => setODeposit(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Observações
                   </label>
                   <textarea
@@ -1344,27 +1418,27 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     maxLength={400}
                     value={oNotes}
                     onChange={(e) => setONotes(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               </div>
 
               {parseStageHistory(editingOrder.stageHistory).length > 0 && (
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                <div className="p-2.5 rounded-lg tech-inset border border-[#D4AF37]/20 space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                     Linha do Tempo / Auditoria de Etapas
                   </p>
-                  <div className="space-y-1 max-h-28 overflow-y-auto text-[11px] text-slate-600">
+                  <div className="space-y-1 max-h-28 overflow-y-auto text-[11px] text-slate-300">
                     {parseStageHistory(editingOrder.stageHistory).map((entry, idx) => (
                       <div key={idx} className="flex items-center justify-between gap-2">
                         <span>
-                          <strong className="text-slate-800">
+                          <strong className="text-white">
                             {OS_STATUS_LABELS[entry.stage as ServiceOrderStatus] || entry.stage}
                           </strong>
                           {entry.by ? ` · ${entry.by}` : ''}
                           {entry.note ? ` (${entry.note})` : ''}
                         </span>
-                        <span className="font-mono text-slate-500 shrink-0">{entry.at}</span>
+                        <span className="font-mono text-slate-400 shrink-0">{entry.at}</span>
                       </div>
                     ))}
                   </div>
@@ -1378,7 +1452,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                       type="button"
                       disabled={saving}
                       onClick={() => handleCancelOrder(editingOrder)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-300 bg-rose-500/12 border border-rose-500/35 rounded-lg hover:bg-rose-500/20 cursor-pointer"
                     >
                       <Ban className="w-3.5 h-3.5" />
                       <span>Cancelar O.S.</span>
@@ -1389,7 +1463,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setEditingOrder(null)}
-                    className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
+                    className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
                   >
                     Fechar
                   </button>
@@ -1409,30 +1483,30 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
       {/* Modal Obrigatório de Conferência Óptica (Lensômetro) */}
       {lensometryOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto no-print">
-          <div className="tech-surface tech-reticle border border-amber-300 rounded-xl max-w-lg w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto no-print">
+          <div className="tech-surface tech-reticle border border-[#F5C451]/40 rounded-xl max-w-lg w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-amber-700" />
-                <h3 className="font-display text-lg font-bold text-[#090B0E]">
+                <ShieldCheck className="w-5 h-5 text-[#F5C451]" />
+                <h3 className="font-display text-lg font-bold text-white">
                   Conferência Técnica (Lensômetro) — {lensometryOrder.orderNumber}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setLensometryOrder(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600">
-              Antes de liberar os óculos de <strong>{lensometryOrder.customerName}</strong> para retirada, confirme todos os itens abaixo no lensômetro:
+            <p className="text-xs text-slate-300">
+              Antes de liberar os óculos de <strong className="text-white">{lensometryOrder.customerName}</strong> para retirada, confirme todos os itens abaixo no lensômetro:
             </p>
 
-            <form onSubmit={handleConfirmLensometry} className="space-y-3">
-              <div className="space-y-2 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <form onSubmit={handleConfirmLensometry} noValidate className="space-y-3">
+              <div className="space-y-2 text-xs text-slate-200 tech-inset border border-[#D4AF37]/20 rounded-lg p-3">
                 {[
                   { checked: chkGrau, set: setChkGrau, label: 'Grau Esférico e Cilíndrico conferidos no lensômetro (OD/OE)' },
                   { checked: chkEixo, set: setChkEixo, label: 'Eixo do astigmatismo dentro da tolerância óptica' },
@@ -1445,7 +1519,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                       type="checkbox"
                       checked={item.checked}
                       onChange={(e) => item.set(e.target.checked)}
-                      className="mt-0.5 accent-[#090B0E]"
+                      className="mt-0.5 accent-[#F5C451]"
                     />
                     <span>{item.label}</span>
                   </label>
@@ -1454,7 +1528,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Conferente responsável *
                   </label>
                   <input
@@ -1462,11 +1536,11 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     maxLength={80}
                     value={chkBy}
                     onChange={(e) => setChkBy(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Observação técnica
                   </label>
                   <input
@@ -1474,7 +1548,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     value={chkNotes}
                     onChange={(e) => setChkNotes(e.target.value)}
                     placeholder="Opcional..."
-                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               </div>
@@ -1483,7 +1557,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setLensometryOrder(null)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1502,33 +1576,33 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
       {/* Modal Confirmar Exclusão (somente Gerente) */}
       {deleteConfirmOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className="tech-surface tech-reticle border border-rose-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+          <div className="tech-surface tech-reticle border border-rose-500/35 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-rose-700">
+              <div className="flex items-center gap-2.5 text-rose-400">
                 <ShieldAlert className="w-5 h-5 shrink-0" />
-                <h3 className="font-display text-base font-bold text-[#090B0E]">
+                <h3 className="font-display text-base font-bold text-white">
                   Excluir {deleteConfirmOrder.orderNumber}?
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setDeleteConfirmOrder(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-300">
               Esta ação remove definitivamente a Ordem de Serviço de{' '}
-              <span className="font-semibold text-slate-900">{deleteConfirmOrder.customerName}</span>.
+              <span className="font-semibold text-white">{deleteConfirmOrder.customerName}</span>.
               Apenas o perfil Gerente possui autorização.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setDeleteConfirmOrder(null)}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
               >
                 Cancelar
               </button>
@@ -1547,16 +1621,16 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
       {/* Modal Espelho / Ficha Limpa de Montagem para Bancada */}
       {printOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto print-sheet-overlay">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-6 ideal-pop print-sheet-card">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto print-sheet-overlay">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-6 ideal-pop print-sheet-card">
             <div className="flex items-center justify-between no-print">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 Ficha de Montagem e Cupom da Bancada
               </h3>
               <button
                 type="button"
                 onClick={() => setPrintOrder(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1567,7 +1641,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
               <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-slate-300 pb-3">
                 <div className="flex items-center gap-3">
                   {!logoError ? (
-                    <div className="w-11 h-11 rounded-lg bg-[#FFD000] border border-[#EAB308]/70 shrink-0 flex items-center justify-center overflow-hidden">
+                    <div className="w-11 h-11 rounded-lg bg-[#F5C451] border border-[#EAB308]/70 shrink-0 flex items-center justify-center overflow-hidden">
                       <img
                         src={BRAND_LOGO_URL}
                         alt={shop.name}
@@ -1752,11 +1826,16 @@ export const ServiceOrdersView: React.FC<Props> = ({
               {/* Resumo Financeiro */}
               <div className="border-t-2 border-slate-300 pt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums">
                 <div className="flex flex-wrap gap-3">
-                  <span>Total: {formatBRL(printOrder.totalAmount)}</span>
+                  <span>Valor Completo: {formatBRL(printOrder.totalAmount)}</span>
                   <span>Entrada/Pago: {formatBRL(printOrder.depositAmount)}</span>
                   <span className="font-bold">
                     Saldo: {formatBRL(Math.max(0, printOrder.totalAmount - printOrder.depositAmount))}
                   </span>
+                  {printOrder.paymentMethod === 'crediario' && (
+                    <span className="font-semibold text-amber-800">
+                      Crediário {printOrder.installmentsCount || 1}x
+                    </span>
+                  )}
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded font-sans font-bold text-[11px] border ${
@@ -1776,7 +1855,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setPrintOrder(null)}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
               >
                 Fechar
               </button>

@@ -38,7 +38,7 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { payableSchema, validateDiscountByRole } from '../lib/validation';
 import { BRAND_LOGO_URL } from '../App';
@@ -252,6 +252,10 @@ export const PosFinanceView: React.FC<Props> = ({
   const [fiscalType, setFiscalType] = useState<FiscalType>('nfce');
   const [saving, setSaving] = useState(false);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
+  const [chargeFullOrderAmount, setChargeFullOrderAmount] = useState(false);
+  const [crediarioSearch, setCrediarioSearch] = useState('');
+  const [crediarioFilter, setCrediarioFilter] = useState<'all' | 'open' | 'overdue' | 'paid'>('all');
+  const [crediarioViewMode, setCrediarioViewMode] = useState<'contracts' | 'installments'>('contracts');
 
   // Estado Caixa Diário (Abertura / Fechamento)
   const [showOpenRegisterModal, setShowOpenRegisterModal] = useState(false);
@@ -340,8 +344,15 @@ export const PosFinanceView: React.FC<Props> = ({
       }
       const remaining = Math.max(0, prefillOS.totalAmount - prefillOS.depositAmount);
       setSelectedOSId(prefillOS.id);
+      setChargeFullOrderAmount(false);
       setCustomerId(prefillOS.customerId);
       setSellerId(prefillOS.sellerId || '');
+      if (prefillOS.paymentMethod) {
+        setPaymentMethod(prefillOS.paymentMethod);
+      }
+      if (prefillOS.installmentsCount && prefillOS.installmentsCount >= 1) {
+        setInstallmentsCount(Math.min(12, prefillOS.installmentsCount));
+      }
       setCustomCommRate('');
       setCart([
         {
@@ -530,7 +541,8 @@ export const PosFinanceView: React.FC<Props> = ({
       );
       notify(`Estoque de ${target.name}: ${nextQty} un.`, 'info');
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/products/${target.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/products/${target.id}`);
     }
   };
 
@@ -620,18 +632,24 @@ export const PosFinanceView: React.FC<Props> = ({
     setOsRxId(selectedCustomerRxList[0]?.id || '');
   }, [customerId, selectedCustomerRxList]);
 
-  const loadOrderObjIntoCart = (os: ServiceOrder) => {
+  const loadOrderObjIntoCart = (os: ServiceOrder, forceFullAmount = false) => {
     if (isOrderPaidInFinance(os, sales)) {
       notify(
         `${os.orderNumber} já teve pagamento e comissão registrados no Financeiro.`,
         'error'
       );
       setSelectedOSId('');
+      setChargeFullOrderAmount(false);
       return;
     }
     const remaining = Math.max(0, os.totalAmount - os.depositAmount);
-    const chargeValue = remaining > 0 ? remaining : os.totalAmount;
+    const chargeValue = forceFullAmount
+      ? os.totalAmount
+      : remaining > 0
+        ? remaining
+        : os.totalAmount;
     setSelectedOSId(os.id);
+    setChargeFullOrderAmount(forceFullAmount);
     setCustomerId(os.customerId);
     if (os.paymentMethod) {
       setPaymentMethod(os.paymentMethod);
@@ -657,14 +675,28 @@ export const PosFinanceView: React.FC<Props> = ({
     });
   };
 
+  const toggleOrderFullAmountInCart = (os: ServiceOrder) => {
+    const nextFull = !chargeFullOrderAmount;
+    const remaining = Math.max(0, os.totalAmount - os.depositAmount);
+    const nextPrice = nextFull ? os.totalAmount : remaining > 0 ? remaining : os.totalAmount;
+    setChargeFullOrderAmount(nextFull);
+    setCart((prev) =>
+      prev.map((item) =>
+        item.id === `os_${os.id}` ? { ...item, price: nextPrice } : item
+      )
+    );
+  };
+
   const loadOSIntoCart = (osId: string) => {
     if (!osId) {
       setSelectedOSId('');
+      setChargeFullOrderAmount(false);
+      setCart((prev) => prev.filter((i) => !i.id.startsWith('os_')));
       return;
     }
     const os = orders.find((o) => o.id === osId);
     if (!os) return;
-    loadOrderObjIntoCart(os);
+    loadOrderObjIntoCart(os, false);
   };
 
   const handleQuickCheckoutBarcodeSubmit = () => {
@@ -734,7 +766,11 @@ export const PosFinanceView: React.FC<Props> = ({
         : '';
     const activeSeller = staff.find((s) => s.id === sellerId);
     const osId = makeSafeId('os');
-    const orderNumber = `OS-${1001 + orders.length + 1}`;
+    const maxOsNum = orders.reduce(
+      (max, o) => Math.max(max, parseInt(o.orderNumber.replace(/\D/g, ''), 10) || 0),
+      1001 + orders.length
+    );
+    const orderNumber = `OS-${maxOsNum + 1}`;
     const stockFrame = osFrameProductId
       ? products.find((p) => p.id === osFrameProductId)
       : undefined;
@@ -749,7 +785,7 @@ export const PosFinanceView: React.FC<Props> = ({
         orderNumber,
         storeId: defaultStoreId,
         customerId: targetCustomer.id,
-        customerName: targetCustomer.name.slice(0, 100),
+        customerName: (targetCustomer.name || 'Cliente').trim().slice(0, 100) || 'Cliente',
         customerPhone: (targetCustomer.phone || '').slice(0, 24),
         prescriptionId: osIsSolarNoRx ? '' : linkedRx?.id || '',
         prescriptionSummary: rxSummary.slice(0, 200),
@@ -792,9 +828,26 @@ export const PosFinanceView: React.FC<Props> = ({
         updatedAt: serverTimestamp(),
       };
 
-      batch.set(doc(db, 'shops', shop.id, 'serviceOrders', osId), osPayload);
+      const canBatchReserve = Boolean(
+        shouldReserve &&
+          stockFrame &&
+          stockFrame.ownerId === uid &&
+          stockFrame.createdAt &&
+          stockFrame.barcode &&
+          stockFrame.sku &&
+          stockFrame.storeId &&
+          typeof stockFrame.costPrice === 'number' &&
+          typeof stockFrame.salePrice === 'number' &&
+          typeof stockFrame.stockQty === 'number' &&
+          typeof stockFrame.minStock === 'number'
+      );
 
-      if (shouldReserve && stockFrame) {
+      batch.set(doc(db, 'shops', shop.id, 'serviceOrders', osId), {
+        ...osPayload,
+        frameReserved: canBatchReserve,
+      });
+
+      if (canBatchReserve && stockFrame) {
         batch.update(doc(db, 'shops', shop.id, 'products', stockFrame.id), {
           reservedQty: (stockFrame.reservedQty || 0) + 1,
           updatedAt: serverTimestamp(),
@@ -811,7 +864,8 @@ export const PosFinanceView: React.FC<Props> = ({
       setOsDeposit('0');
       notify(`${orderNumber} adicionada e enviada para o Fechamento da Venda!`);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/serviceOrders`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/serviceOrders`);
     } finally {
       setSavingQuickOS(false);
       quickOSLockRef.current = false;
@@ -872,7 +926,8 @@ export const PosFinanceView: React.FC<Props> = ({
       notify(`Caixa aberto com fundo inicial de ${formatBRL(balance)}!`);
       setShowOpenRegisterModal(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/cashRegisters`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/cashRegisters`);
     } finally {
       setSavingRegister(false);
     }
@@ -905,7 +960,8 @@ export const PosFinanceView: React.FC<Props> = ({
       setCountedBalanceInput('');
       setRegisterCloseNotes('');
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.UPDATE,
         `shops/${shop.id}/cashRegisters/${openCashRegister.id}`
@@ -936,7 +992,11 @@ export const PosFinanceView: React.FC<Props> = ({
     const customer = customers.find((c) => c.id === customerId);
     const customerName = customer?.name || 'Consumidor Balcão';
     const saleId = makeSafeId('sale');
-    const saleNumber = `VD-${2091 + sales.length + 1}`;
+    const maxSaleNum = sales.reduce(
+      (max, s) => Math.max(max, parseInt(s.saleNumber.replace(/\D/g, ''), 10) || 0),
+      2091 + sales.length
+    );
+    const saleNumber = `VD-${maxSaleNum + 1}`;
     const supportsInstallments =
       paymentMethod === 'crediario' ||
       paymentMethod === 'credito' ||
@@ -1003,7 +1063,7 @@ export const PosFinanceView: React.FC<Props> = ({
 
       stockDeductionMap.forEach((qtyToDeduct, prodId) => {
         const prod = products.find((p) => p.id === prodId);
-        if (!prod) return;
+        if (!prod || !prod.createdAt || !prod.barcode || !prod.sku || !prod.storeId) return;
         const releaseReserved =
           linkedOS?.frameProductId === prod.id && linkedOS.frameReserved ? 1 : 0;
         if (releaseReserved > 0) {
@@ -1100,6 +1160,7 @@ export const PosFinanceView: React.FC<Props> = ({
 
       setCart([]);
       setSelectedOSId('');
+      setChargeFullOrderAmount(false);
       setSelectedPromoId('');
       setDiscount('0');
       setManagerDiscountOverride(false);
@@ -1112,7 +1173,8 @@ export const PosFinanceView: React.FC<Props> = ({
       );
       setReceiptSale({ id: saleId, ...(salePayload as unknown as Omit<Sale, 'id'>) });
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/sales`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/sales`);
     } finally {
       setSaving(false);
       checkoutLockRef.current = false;
@@ -1135,7 +1197,8 @@ export const PosFinanceView: React.FC<Props> = ({
       });
       notify(`Venda ${sale.saleNumber} estornada e registrada na auditoria.`, 'info');
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/sales/${sale.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/sales/${sale.id}`);
     }
   };
 
@@ -1176,7 +1239,8 @@ export const PosFinanceView: React.FC<Props> = ({
       setPAmount('');
       setPNotes('');
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/payables`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/payables`);
     } finally {
       setSavingPayable(false);
     }
@@ -1191,7 +1255,8 @@ export const PosFinanceView: React.FC<Props> = ({
       });
       notify(`Conta "${bill.description}" baixada como paga!`);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/payables/${bill.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/payables/${bill.id}`);
     }
   };
 
@@ -1200,7 +1265,8 @@ export const PosFinanceView: React.FC<Props> = ({
       await deleteDoc(doc(db, 'shops', shop.id, 'payables', bill.id));
       notify('Lançamento removido.', 'info');
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `shops/${shop.id}/payables/${bill.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.DELETE, `shops/${shop.id}/payables/${bill.id}`);
     }
   };
 
@@ -1213,11 +1279,32 @@ export const PosFinanceView: React.FC<Props> = ({
       });
       notify(`Parcela ${inst.installmentNumber}/${inst.totalInstallments} de ${inst.customerName} baixada!`);
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.UPDATE,
         `shops/${shop.id}/installments/${inst.id}`
       );
+    }
+  };
+
+  const markContractRemainingPaid = async (openList: Installment[], customerName: string, saleNumber: string) => {
+    if (openList.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      const paidDate = todayISO();
+      for (const inst of openList) {
+        batch.update(doc(db, 'shops', shop.id, 'installments', inst.id), {
+          status: 'pago',
+          paidDate,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      notify(`Carnê ${saleNumber} (${customerName}) quitado integralmente!`);
+    } catch (error) {
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/installments`);
     }
   };
 
@@ -1235,7 +1322,8 @@ export const PosFinanceView: React.FC<Props> = ({
       });
       notify(`${docNum} emitida com sucesso!`);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/sales/${sale.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/sales/${sale.id}`);
     }
   };
 
@@ -1262,7 +1350,10 @@ export const PosFinanceView: React.FC<Props> = ({
 
   const handleSaveStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!sName.trim()) return;
+    if (!sName.trim()) {
+      notify('Informe o nome do colaborador.', 'error');
+      return;
+    }
     setSavingStaff(true);
     const rate = Math.max(0, Math.min(100, Number(sCommRate) || 0));
     try {
@@ -1291,7 +1382,8 @@ export const PosFinanceView: React.FC<Props> = ({
       notify(editingStaff ? 'Dados do funcionário atualizados.' : 'Funcionário cadastrado!');
       setShowStaffModal(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/staff`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/staff`);
     } finally {
       setSavingStaff(false);
     }
@@ -1307,7 +1399,8 @@ export const PosFinanceView: React.FC<Props> = ({
       });
       notify(`Comissão de ${member.name} ajustada para ${safeRate}%.`, 'info');
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/staff/${member.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/staff/${member.id}`);
     }
   };
 
@@ -1465,10 +1558,12 @@ export const PosFinanceView: React.FC<Props> = ({
       totalComm += computeSaleCommissionByMode(s);
       totalCount += 1;
     }
-    const activeCount = staff.filter((m) => m.active).length;
+    const scopedStaff = staff.filter((m) => activeStoreId === 'all' || m.storeId === activeStoreId);
+    const activeScoped = scopedStaff.filter((m) => m.active);
+    const activeCount = activeScoped.length;
     const avgRate =
       activeCount > 0
-        ? staff.filter((m) => m.active).reduce((acc, m) => acc + m.commissionRate, 0) / activeCount
+        ? activeScoped.reduce((acc, m) => acc + m.commissionRate, 0) / activeCount
         : 0;
     return {
       totalSold,
@@ -1476,10 +1571,10 @@ export const PosFinanceView: React.FC<Props> = ({
       totalCount,
       avgTicket: totalCount > 0 ? totalSold / totalCount : 0,
       activeCount,
-      totalStaff: staff.length,
+      totalStaff: scopedStaff.length,
       avgRate,
     };
-  }, [periodFilteredSales, staff, commissionMode, products]);
+  }, [periodFilteredSales, staff, activeStoreId, commissionMode, products]);
 
   const selectedEmployeeRow = useMemo(() => {
     if (selectedEmployeeKey) {
@@ -1518,31 +1613,156 @@ export const PosFinanceView: React.FC<Props> = ({
 
   const today = todayISO();
 
+  const activeCrediarioInstallments = useMemo(() => {
+    return scopedInstallments.filter((inst) => {
+      const sale = sales.find((s) => s.id === inst.saleId);
+      return !sale || sale.status !== 'cancelado';
+    });
+  }, [scopedInstallments, sales]);
+
+  const crediarioContracts = useMemo(() => {
+    const grouped = new Map<string, Installment[]>();
+    for (const inst of activeCrediarioInstallments) {
+      const list = grouped.get(inst.saleId) || [];
+      list.push(inst);
+      grouped.set(inst.saleId, list);
+    }
+
+    return Array.from(grouped.entries())
+      .map(([saleId, items]) => {
+        const sorted = [...items].sort((a, b) => a.installmentNumber - b.installmentNumber);
+        const first = sorted[0];
+        const saleObj = sales.find((s) => s.id === saleId);
+        const linkedOrder = saleObj?.serviceOrderId
+          ? orders.find((o) => o.id === saleObj.serviceOrderId)
+          : undefined;
+        const installmentsSum = sorted.reduce((acc, i) => acc + i.amount, 0);
+        const contractTotal = saleObj?.totalAmount ?? installmentsSum;
+        const paidTotal = sorted
+          .filter((i) => i.status === 'pago')
+          .reduce((acc, i) => acc + i.amount, 0);
+        const remainingTotal = sorted
+          .filter((i) => i.status !== 'pago')
+          .reduce((acc, i) => acc + i.amount, 0);
+        const overdueTotal = sorted
+          .filter((i) => i.status !== 'pago' && i.dueDate < today)
+          .reduce((acc, i) => acc + i.amount, 0);
+        const openItems = sorted.filter((i) => i.status !== 'pago');
+        const paidCount = sorted.length - openItems.length;
+        const nextDueDate = openItems[0]?.dueDate || sorted[sorted.length - 1]?.dueDate || '';
+
+        return {
+          saleId,
+          saleNumber: first.saleNumber,
+          customerName: first.customerName,
+          customerPhone: first.customerPhone || '',
+          saleObj,
+          linkedOrder,
+          installments: sorted,
+          openItems,
+          installmentsSum,
+          contractTotal,
+          paidTotal,
+          remainingTotal,
+          overdueTotal,
+          paidCount,
+          totalCount: sorted.length,
+          nextDueDate,
+          hasOverdue: overdueTotal > 0,
+          isFullyPaid: openItems.length === 0,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isFullyPaid !== b.isFullyPaid) return a.isFullyPaid ? 1 : -1;
+        return a.nextDueDate.localeCompare(b.nextDueDate);
+      });
+  }, [activeCrediarioInstallments, sales, orders, today]);
+
+  const crediarioKPIs = useMemo(() => {
+    let fullContractTotal = 0;
+    let paidTotal = 0;
+    let remainingTotal = 0;
+    let overdueTotal = 0;
+    for (const c of crediarioContracts) {
+      fullContractTotal += c.contractTotal;
+      paidTotal += c.paidTotal;
+      remainingTotal += c.remainingTotal;
+      overdueTotal += c.overdueTotal;
+    }
+    return {
+      fullContractTotal,
+      paidTotal,
+      remainingTotal,
+      overdueTotal,
+      contractsCount: crediarioContracts.length,
+    };
+  }, [crediarioContracts]);
+
+  const filteredCrediarioContracts = useMemo(() => {
+    const q = crediarioSearch.trim().toLowerCase();
+    return crediarioContracts
+      .filter((c) => {
+        if (crediarioFilter === 'open') return !c.isFullyPaid;
+        if (crediarioFilter === 'overdue') return c.hasOverdue;
+        if (crediarioFilter === 'paid') return c.isFullyPaid;
+        return true;
+      })
+      .filter((c) => {
+        if (!q) return true;
+        return (
+          c.customerName.toLowerCase().includes(q) ||
+          c.saleNumber.toLowerCase().includes(q) ||
+          (c.linkedOrder?.orderNumber || '').toLowerCase().includes(q)
+        );
+      });
+  }, [crediarioContracts, crediarioFilter, crediarioSearch]);
+
+  const filteredCrediarioInstallments = useMemo(() => {
+    const q = crediarioSearch.trim().toLowerCase();
+    return activeCrediarioInstallments
+      .filter((inst) => {
+        if (crediarioFilter === 'open') return inst.status !== 'pago';
+        if (crediarioFilter === 'overdue') return inst.status !== 'pago' && inst.dueDate < today;
+        if (crediarioFilter === 'paid') return inst.status === 'pago';
+        return true;
+      })
+      .filter((inst) => {
+        if (!q) return true;
+        return (
+          inst.customerName.toLowerCase().includes(q) ||
+          inst.saleNumber.toLowerCase().includes(q)
+        );
+      });
+  }, [activeCrediarioInstallments, crediarioFilter, crediarioSearch, today]);
+
   const payableSummary = useMemo(() => {
-    const open = payables.filter((p) => p.status !== 'pago');
+    const storePayables = payables.filter(
+      (p) => activeStoreId === 'all' || p.storeId === activeStoreId
+    );
+    const open = storePayables.filter((p) => p.status !== 'pago');
     return {
       openTotal: open.reduce((acc, p) => acc + p.amount, 0),
       overdueCount: open.filter((p) => p.dueDate < today).length,
-      paidTotal: payables
+      paidTotal: storePayables
         .filter((p) => p.status === 'pago')
         .reduce((acc, p) => acc + p.amount, 0),
     };
-  }, [payables, today]);
+  }, [payables, activeStoreId, today]);
 
   return (
     <div className="space-y-6 ideal-pop">
       {/* Cabeçalho unificado Caixa e Financeiro */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 no-print">
         <div>
-          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
+          <h1 className="font-display text-2xl font-bold text-white">
             Caixa, Financeiro e Auditoria
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-slate-400">
             Abertura/fechamento de caixa, vendas e OS, crediário, contas a pagar, comissões e auditoria.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg overflow-x-auto w-fit max-w-full">
+        <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg overflow-x-auto w-fit max-w-full">
           {[
             { id: 'pdv', label: 'Caixa (PDV)' },
             { id: 'bip', label: 'Leitor Bip' },
@@ -1558,8 +1778,8 @@ export const PosFinanceView: React.FC<Props> = ({
               onClick={() => setSubTab(tab.id as PosSubTab)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ideal-pill-pop ${
                 subTab === tab.id
-                  ? 'bg-[#090B0E] text-[#FFD000] border border-[#090B0E] font-semibold'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+                  ? 'tech-nav-active border border-[#F5C451] font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-white/[0.04] border border-transparent'
               }`}
             >
               {tab.label}
@@ -1571,10 +1791,10 @@ export const PosFinanceView: React.FC<Props> = ({
       {/* ÁREA INDIVIDUAL: BIPAGEM / LEITOR DE CÓDIGO DE BARRAS */}
       {subTab === 'bip' && (
         <div className="space-y-6 ideal-pop">
-          <div className="tech-surface tech-reticle border border-amber-500/40 rounded-xl p-5 space-y-4">
+          <div className="tech-surface tech-reticle border border-[#F5C451]/35 rounded-xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#090B0E]">
-                <ScanLine className="w-4 h-4 text-amber-600" />
+              <div className="inline-flex items-center gap-2 text-sm font-semibold text-white">
+                <ScanLine className="w-4 h-4 text-[#F5C451]" />
                 <span>Leitor de Código de Barras Pronto</span>
               </div>
 
@@ -1582,12 +1802,12 @@ export const PosFinanceView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setSoundEnabled((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap"
                 >
                   {soundEnabled ? (
-                    <Volume2 className="w-3.5 h-3.5 text-amber-600" />
+                    <Volume2 className="w-3.5 h-3.5 text-[#F5C451]" />
                   ) : (
-                    <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                    <VolumeX className="w-3.5 h-3.5 text-slate-500" />
                   )}
                   <span>{soundEnabled ? 'Som ativo' : 'Silenciado'}</span>
                 </button>
@@ -1605,14 +1825,14 @@ export const PosFinanceView: React.FC<Props> = ({
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
+                <div className="flex items-center gap-1 p-1 tech-inset border border-[#D4AF37]/20 rounded-lg">
                   <button
                     type="button"
                     onClick={() => setBipMode('venda')}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
                       bipMode === 'venda'
-                        ? 'bg-[#090B0E] text-[#FFD000] border border-[#090B0E] font-semibold'
-                        : 'text-slate-600 hover:text-slate-900 border border-transparent'
+                        ? 'tech-nav-active border border-[#F5C451] font-semibold'
+                        : 'text-slate-300 hover:text-white border border-transparent'
                     }`}
                   >
                     Bipar para Venda
@@ -1622,8 +1842,8 @@ export const PosFinanceView: React.FC<Props> = ({
                     onClick={() => setBipMode('conferencia')}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
                       bipMode === 'conferencia'
-                        ? 'bg-[#090B0E] text-[#FFD000] border border-[#090B0E] font-semibold'
-                        : 'text-slate-600 hover:text-slate-900 border border-transparent'
+                        ? 'tech-nav-active border border-[#F5C451] font-semibold'
+                        : 'text-slate-300 hover:text-white border border-transparent'
                     }`}
                   >
                     Conferência de Estoque
@@ -1636,7 +1856,7 @@ export const PosFinanceView: React.FC<Props> = ({
                     barcodeInputRef.current?.focus();
                     barcodeInputRef.current?.select();
                   }}
-                  className="px-3 py-2 text-xs font-mono font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:border-amber-500 hover:text-amber-700 cursor-pointer whitespace-nowrap"
+                  className="px-3 py-2 text-xs font-mono font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:border-[#F5C451]/50 hover:text-[#F5C451] cursor-pointer whitespace-nowrap"
                 >
                   Focar leitor (F2)
                 </button>
@@ -1644,7 +1864,7 @@ export const PosFinanceView: React.FC<Props> = ({
             </div>
 
             <div className="relative">
-              <Barcode className="w-5 h-5 text-amber-600 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Barcode className="w-5 h-5 text-[#F5C451] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 ref={barcodeInputRef}
                 type="text"
@@ -1652,38 +1872,38 @@ export const PosFinanceView: React.FC<Props> = ({
                 onChange={(e) => setSearchTerm(e.target.value)}
                 onKeyDown={handleBarcodeEnter}
                 placeholder="Bipe o código de barras (EAN), SKU ou digite o nome do produto + Enter..."
-                className="w-full pl-11 pr-4 py-3 text-base font-mono bg-white border border-slate-300 text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:text-slate-400 rounded-xl focus:outline-none focus:border-amber-500"
+                className="w-full pl-11 pr-4 py-3 text-base font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:font-sans placeholder:text-sm placeholder:text-slate-500 rounded-xl focus:outline-none focus:border-[#F5C451]"
               />
             </div>
 
             {lastScanned && (
-              <div className="tech-inset border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="tech-inset border border-[#D4AF37]/20 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="min-w-0 space-y-0.5">
-                  <p className="text-emerald-700 font-medium truncate">
-                    Último bipado: <strong className="text-[#090B0E]">{lastScanned.name}</strong>
+                  <p className="text-emerald-400 font-medium truncate">
+                    Último bipado: <strong className="text-white">{lastScanned.name}</strong>
                   </p>
-                  <p className="font-mono text-slate-500 tabular-nums">
+                  <p className="font-mono text-slate-400 tabular-nums">
                     EAN: {lastScanned.barcode} · SKU: {lastScanned.sku} · Estoque: {lastScanned.stockQty} un.
                   </p>
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
-                  <span className="font-mono text-base font-bold text-[#090B0E] tabular-nums">
+                  <span className="font-mono text-base font-bold text-[#F5C451] tabular-nums">
                     {formatBRL(lastScanned.price)}
                   </span>
                   {bipMode === 'conferencia' && lastScanned.category !== 'servico' && (
-                    <div className="inline-flex items-center gap-1 border border-slate-300 rounded-lg bg-white px-1.5 py-1">
+                    <div className="inline-flex items-center gap-1 border border-[#D4AF37]/20 rounded-lg bg-[#050506] px-1.5 py-1">
                       <button
                         type="button"
                         onClick={() => adjustScannedStock(lastScanned.productId, -1)}
-                        className="px-2 py-0.5 text-xs font-mono text-slate-600 hover:text-slate-900 cursor-pointer"
+                        className="px-2 py-0.5 text-xs font-mono text-slate-400 hover:text-white cursor-pointer"
                       >
                         -1 est.
                       </button>
                       <button
                         type="button"
                         onClick={() => adjustScannedStock(lastScanned.productId, 1)}
-                        className="px-2 py-0.5 text-xs font-mono text-amber-700 font-semibold hover:text-[#090B0E] cursor-pointer"
+                        className="px-2 py-0.5 text-xs font-mono text-[#F5C451] font-semibold hover:text-white cursor-pointer"
                       >
                         +1 est.
                       </button>
@@ -1695,16 +1915,16 @@ export const PosFinanceView: React.FC<Props> = ({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8 tech-surface border border-slate-200 rounded-xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+            <div className="lg:col-span-8 tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4AF37]/20 pb-3">
                 <div className="flex items-center gap-1 overflow-x-auto max-w-full">
                   <button
                     type="button"
                     onClick={() => setPdvCategory('all')}
                     className={`px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer border ideal-pill-pop ${
                       pdvCategory === 'all'
-                        ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-transparent'
+                        ? 'tech-nav-active border-[#F5C451] font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-white/[0.04] border-transparent'
                     }`}
                   >
                     Todos ({products.filter((p) => activeStoreId === 'all' || p.storeId === activeStoreId).length})
@@ -1716,8 +1936,8 @@ export const PosFinanceView: React.FC<Props> = ({
                       onClick={() => setPdvCategory(k as ProductCategory)}
                       className={`px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer border ideal-pill-pop ${
                         pdvCategory === k
-                          ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-transparent'
+                          ? 'tech-nav-active border-[#F5C451] font-semibold'
+                          : 'text-slate-300 hover:text-white hover:bg-white/[0.04] border-transparent'
                       }`}
                     >
                       {label}
@@ -1726,9 +1946,9 @@ export const PosFinanceView: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="divide-y divide-slate-200 max-h-[520px] overflow-y-auto">
+              <div className="divide-y divide-white/10 max-h-[520px] overflow-y-auto">
                 {scopedProducts.length === 0 ? (
-                  <div className="py-10 text-center text-sm text-slate-500">
+                  <div className="py-10 text-center text-sm text-slate-400">
                     Nenhum produto encontrado para &ldquo;{searchTerm}&rdquo;.
                   </div>
                 ) : (
@@ -1737,10 +1957,10 @@ export const PosFinanceView: React.FC<Props> = ({
                     return (
                       <div
                         key={p.id}
-                        className="py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 px-2 rounded-lg transition-colors"
+                        className="py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] px-2 rounded-lg transition-colors"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-10 h-9 rounded-md bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="w-10 h-9 rounded-md bg-white/[0.06] border border-[#D4AF37]/20 overflow-hidden shrink-0 flex items-center justify-center">
                             {imgSrc && !failedImages[p.id] ? (
                               <img
                                 src={imgSrc}
@@ -1752,18 +1972,18 @@ export const PosFinanceView: React.FC<Props> = ({
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <Glasses className="w-4 h-4 text-slate-400" />
+                              <Glasses className="w-4 h-4 text-slate-500" />
                             )}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-sm font-medium text-slate-900 truncate">{p.name}</p>
-                            <p className="text-xs font-mono text-slate-500 tabular-nums truncate">
+                            <p className="text-sm font-medium text-white truncate">{p.name}</p>
+                            <p className="text-xs font-mono text-slate-400 tabular-nums truncate">
                               {p.barcode} · {p.sku} · Disp.: {getAvailableProductQty(p)}
                             </p>
                           </div>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
-                          <span className="font-mono text-sm font-bold text-[#090B0E] tabular-nums">
+                          <span className="font-mono text-sm font-bold text-[#F5C451] tabular-nums">
                             {formatBRL(p.salePrice)}
                           </span>
                           <button
@@ -1784,16 +2004,16 @@ export const PosFinanceView: React.FC<Props> = ({
 
             <div className="lg:col-span-4 space-y-6">
               {bipMode === 'venda' ? (
-                <div className="tech-surface border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-base font-semibold text-[#090B0E]">
+                    <h2 className="font-display text-base font-semibold text-white">
                       Cesta para o Caixa
                     </h2>
                     {cart.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setCart([])}
-                        className="text-xs text-slate-500 hover:text-rose-600 cursor-pointer"
+                        className="text-xs text-slate-400 hover:text-rose-400 cursor-pointer"
                       >
                         Limpar tudo
                       </button>
@@ -1801,16 +2021,16 @@ export const PosFinanceView: React.FC<Props> = ({
                   </div>
 
                   {cart.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-6 text-center border border-dashed border-slate-300 rounded-lg bg-slate-50">
+                    <p className="text-xs text-slate-400 py-6 text-center border border-dashed border-[#D4AF37]/25 rounded-lg tech-inset">
                       Bipe um código de barras acima para enviar produtos ao fechamento da venda.
                     </p>
                   ) : (
-                    <div className="divide-y divide-slate-200 tech-inset border border-slate-200 rounded-lg px-3 max-h-[260px] overflow-y-auto">
+                    <div className="divide-y divide-white/10 tech-inset border border-[#D4AF37]/20 rounded-lg px-3 max-h-[260px] overflow-y-auto">
                       {cart.map((item) => (
                         <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                           <div className="min-w-0">
-                            <p className="font-medium text-slate-900 truncate">{item.name}</p>
-                            <p className="font-mono text-slate-500 tabular-nums">
+                            <p className="font-medium text-white truncate">{item.name}</p>
+                            <p className="font-mono text-slate-400 tabular-nums">
                               {item.qty}x {formatBRL(item.price)}
                             </p>
                           </div>
@@ -1818,18 +2038,18 @@ export const PosFinanceView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => updateCartQty(item.id, -1)}
-                              className="p-1 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded cursor-pointer"
+                              className="p-1 text-slate-300 hover:text-white bg-white/[0.04] border border-[#D4AF37]/20 rounded cursor-pointer"
                               aria-label="Diminuir quantidade"
                             >
                               <Minus className="w-3 h-3" />
                             </button>
-                            <span className="font-mono text-slate-900 w-5 text-center tabular-nums">
+                            <span className="font-mono text-white w-5 text-center tabular-nums">
                               {item.qty}
                             </span>
                             <button
                               type="button"
                               onClick={() => updateCartQty(item.id, 1)}
-                              className="p-1 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded cursor-pointer"
+                              className="p-1 text-slate-300 hover:text-white bg-white/[0.04] border border-[#D4AF37]/20 rounded cursor-pointer"
                               aria-label="Aumentar quantidade"
                             >
                               <Plus className="w-3 h-3" />
@@ -1840,9 +2060,9 @@ export const PosFinanceView: React.FC<Props> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-200 text-sm">
-                    <span className="text-slate-500">Subtotal bipado</span>
-                    <span className="font-mono font-bold text-[#090B0E] tabular-nums">
+                  <div className="flex items-center justify-between pt-2 border-t border-[#D4AF37]/20 text-sm">
+                    <span className="text-slate-400">Subtotal bipado</span>
+                    <span className="font-mono font-bold text-[#F5C451] tabular-nums">
                       {formatBRL(subtotal)}
                     </span>
                   </div>
@@ -1860,30 +2080,30 @@ export const PosFinanceView: React.FC<Props> = ({
                   </button>
                 </div>
               ) : (
-                <div className="tech-surface border border-slate-200 rounded-xl p-5 space-y-3">
+                <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-3">
                   <div className="flex items-center gap-2">
-                    <PackageCheck className="w-4 h-4 text-amber-600" />
-                    <h2 className="font-display text-base font-semibold text-[#090B0E]">
+                    <PackageCheck className="w-4 h-4 text-[#F5C451]" />
+                    <h2 className="font-display text-base font-semibold text-white">
                       Modo Conferência de Estoque
                     </h2>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
+                  <p className="text-xs text-slate-400 leading-relaxed">
                     Os códigos bipados neste modo consultam preço e saldo sem alterar a cesta de vendas. Use os botões{' '}
-                    <span className="font-mono font-semibold text-[#090B0E]">-1 / +1 est.</span> no leitor para ajustar unidades.
+                    <span className="font-mono font-semibold text-[#F5C451]">-1 / +1 est.</span> no leitor para ajustar unidades.
                   </p>
                 </div>
               )}
 
-              <div className="tech-surface border border-slate-200 rounded-xl p-5 space-y-3">
+              <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display text-sm font-semibold text-[#090B0E]">
+                  <h3 className="font-display text-sm font-semibold text-white">
                     Histórico de Bipagem
                   </h3>
                   {scanHistory.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setScanHistory([])}
-                      className="text-[11px] text-slate-500 hover:text-slate-900 cursor-pointer"
+                      className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
                     >
                       Limpar
                     </button>
@@ -1891,20 +2111,20 @@ export const PosFinanceView: React.FC<Props> = ({
                 </div>
 
                 {scanHistory.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">
+                  <p className="text-xs text-slate-400 py-4 text-center">
                     Nenhuma leitura realizada nesta sessão.
                   </p>
                 ) : (
-                  <div className="divide-y divide-slate-200 max-h-[260px] overflow-y-auto">
+                  <div className="divide-y divide-white/10 max-h-[260px] overflow-y-auto">
                     {scanHistory.map((entry) => (
                       <div key={entry.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                         <div className="min-w-0">
-                          <p className="text-slate-900 font-medium truncate">{entry.name}</p>
-                          <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                          <p className="text-slate-200 font-medium truncate">{entry.name}</p>
+                          <p className="font-mono text-[11px] text-slate-400 tabular-nums">
                             {entry.time} · {entry.barcode}
                           </p>
                         </div>
-                        <span className="font-mono font-semibold text-[#090B0E] tabular-nums shrink-0">
+                        <span className="font-mono font-semibold text-[#F5C451] tabular-nums shrink-0">
                           {formatBRL(entry.price)}
                         </span>
                       </div>
@@ -1921,13 +2141,13 @@ export const PosFinanceView: React.FC<Props> = ({
       {subTab === 'pdv' && (
         <div className="space-y-5">
           {/* Barra de Controle de Caixa Diário */}
-          <div className="tech-surface border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="tech-surface border border-[#D4AF37]/20 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <div
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold ${
                   openCashRegister
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    ? 'bg-emerald-500/12 text-emerald-300 border border-emerald-500/35'
+                    : 'bg-[#F5C451]/12 text-[#F5C451] border border-[#F5C451]/35'
                 }`}
               >
                 {openCashRegister ? (
@@ -1939,18 +2159,18 @@ export const PosFinanceView: React.FC<Props> = ({
               </div>
 
               {openCashRegister ? (
-                <div className="flex flex-wrap items-center gap-3 text-slate-600 font-mono tabular-nums">
+                <div className="flex flex-wrap items-center gap-3 text-slate-400 font-mono tabular-nums">
                   <span>Op.: {openCashRegister.operatorName}</span>
                   <span>Fundo: {formatBRL(openCashRegister.openingBalance)}</span>
                   <span>Dinheiro: {formatBRL(openCashRegister.cashSalesTotal)}</span>
                   <span>Pix/Cartão: {formatBRL(openCashRegister.pixCardTotal)}</span>
-                  <span className="font-bold text-[#090B0E]">
+                  <span className="font-bold text-[#F5C451]">
                     Gaveta:{' '}
                     {formatBRL(openCashRegister.openingBalance + openCashRegister.cashSalesTotal)}
                   </span>
                 </div>
               ) : (
-                <span className="text-slate-500">
+                <span className="text-slate-400">
                   Abra o caixa do turno para somar entradas em dinheiro, Pix e cartão automaticamente.
                 </span>
               )}
@@ -1967,7 +2187,7 @@ export const PosFinanceView: React.FC<Props> = ({
                   );
                   setShowCloseRegisterModal(true);
                 }}
-                className="px-3 py-1.5 text-xs font-semibold text-[#090B0E] bg-amber-50 border border-amber-400 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 cursor-pointer whitespace-nowrap"
               >
                 Fechar Caixa
               </button>
@@ -2003,16 +2223,16 @@ export const PosFinanceView: React.FC<Props> = ({
 
             {/* Coluna Direita: 1. Adicionar O.S. -> 2. Fechamento da Venda */}
             <div className="lg:col-span-5 space-y-6">
-              <div className="tech-surface border border-slate-200 rounded-xl p-4 space-y-4">
+              <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <ClipboardPlus className="w-4 h-4 text-amber-600 shrink-0" />
-                      <h2 className="font-display text-base font-semibold text-[#090B0E]">
+                      <ClipboardPlus className="w-4 h-4 text-[#F5C451] shrink-0" />
+                      <h2 className="font-display text-base font-semibold text-white">
                         Adicionar O.S.
                       </h2>
                     </div>
-                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                    <p className="text-xs text-slate-400 truncate mt-0.5">
                       {selectedCustomerObj
                         ? `Cliente: ${selectedCustomerObj.name}`
                         : 'Crie um pedido rápido antes de fechar a venda'}
@@ -2023,14 +2243,14 @@ export const PosFinanceView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => setShowFullOSModal(true)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:border-amber-500 hover:text-amber-700 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:border-[#F5C451]/50 hover:text-[#F5C451] cursor-pointer whitespace-nowrap ideal-pill-pop"
                     >
                       O.S. Completa
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowQuickOSCard((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#090B0E] bg-amber-50 border border-amber-400 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
                     >
                       <span>{showQuickOSCard ? 'Fechar' : '+ Criar O.S. rápida'}</span>
                       {showQuickOSCard ? (
@@ -2043,16 +2263,16 @@ export const PosFinanceView: React.FC<Props> = ({
                 </div>
 
                 {showQuickOSCard && (
-                  <div className="space-y-3 pt-3 border-t border-slate-200">
+                  <div className="space-y-3 pt-3 border-t border-[#D4AF37]/20">
                     <div className="grid sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Cliente da O.S. *
                         </label>
                         <select
                           value={customerId}
                           onChange={(e) => setCustomerId(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         >
                           <option value="">Selecionar cliente...</option>
                           {customers.map((c) => (
@@ -2064,14 +2284,14 @@ export const PosFinanceView: React.FC<Props> = ({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Receita vinculada {!osIsSolarNoRx ? '*' : ''}
                         </label>
                         <select
                           value={osRxId}
                           onChange={(e) => setOsRxId(e.target.value)}
                           disabled={osIsSolarNoRx || selectedCustomerRxList.length === 0}
-                          className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500 disabled:opacity-50"
+                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451] disabled:opacity-50"
                         >
                           {selectedCustomerRxList.length === 0 ? (
                             <option value="">Sem receita cadastrada</option>
@@ -2089,25 +2309,25 @@ export const PosFinanceView: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                    <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={osIsSolarNoRx}
                         onChange={(e) => setOsIsSolarNoRx(e.target.checked)}
-                        className="accent-amber-600"
+                        className="accent-[#F5C451]"
                       />
                       <span>Óculos Solar sem Grau (dispensa receita obrigatória)</span>
                     </label>
 
                     <div className="grid sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Armação do estoque (opcional)
                         </label>
                         <select
                           value={osFrameProductId}
                           onChange={(e) => handleSelectOSFrame(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         >
                           <option value="">Selecionar ou digitar...</option>
                           {framesForOS.map((f) => (
@@ -2119,7 +2339,7 @@ export const PosFinanceView: React.FC<Props> = ({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Descrição da armação *
                         </label>
                         <input
@@ -2128,14 +2348,14 @@ export const PosFinanceView: React.FC<Props> = ({
                           value={osFrameDesc}
                           onChange={(e) => setOsFrameDesc(e.target.value)}
                           placeholder="Ex.: Acetato Tartaruga 52mm"
-                          className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
                       </div>
                     </div>
 
                     <div className="grid sm:grid-cols-12 gap-2.5">
                       <div className="sm:col-span-7">
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Lente oftálmica e tratamentos *
                         </label>
                         <input
@@ -2144,18 +2364,18 @@ export const PosFinanceView: React.FC<Props> = ({
                           value={osLensDesc}
                           onChange={(e) => setOsLensDesc(e.target.value)}
                           placeholder="Ex.: Multifocal Digital 1.67 + AR"
-                          className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
                       </div>
 
                       <div className="sm:col-span-5">
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Montagem / Lab
                         </label>
                         <select
                           value={osAssemblyType}
                           onChange={(e) => setOsAssemblyType(e.target.value as AssemblyType)}
-                          className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         >
                           <option value="montagem_propria">Oficina Própria</option>
                           <option value="lab_externo">Lab Externo</option>
@@ -2165,7 +2385,7 @@ export const PosFinanceView: React.FC<Props> = ({
 
                     <div className="grid grid-cols-3 gap-2.5">
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Total O.S. (R$)
                         </label>
                         <input
@@ -2174,12 +2394,12 @@ export const PosFinanceView: React.FC<Props> = ({
                           step="0.01"
                           value={osTotal}
                           onChange={(e) => setOsTotal(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500 tabular-nums"
+                          className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451] tabular-nums"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Entrada (R$)
                         </label>
                         <input
@@ -2188,19 +2408,19 @@ export const PosFinanceView: React.FC<Props> = ({
                           step="0.01"
                           value={osDeposit}
                           onChange={(e) => setOsDeposit(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500 tabular-nums"
+                          className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451] tabular-nums"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
                           Previsão entrega
                         </label>
                         <input
                           type="date"
                           value={osDueDate}
                           onChange={(e) => setOsDueDate(e.target.value)}
-                          className="w-full px-2 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                          className="w-full px-2 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
                       </div>
                     </div>
@@ -2209,9 +2429,9 @@ export const PosFinanceView: React.FC<Props> = ({
                       type="button"
                       onClick={handleQuickCreateOS}
                       disabled={savingQuickOS}
-                      className="w-full py-2.5 text-xs font-semibold text-[#090B0E] bg-amber-50 border border-amber-400 rounded-lg hover:bg-amber-100 disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-2 ideal-pill-pop"
+                      className="w-full py-2.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-2 ideal-pill-pop"
                     >
-                      <ClipboardPlus className="w-3.5 h-3.5 text-amber-700" />
+                      <ClipboardPlus className="w-3.5 h-3.5 text-[#F5C451]" />
                       <span>
                         {savingQuickOS
                           ? 'Gravando O.S...'
@@ -2225,16 +2445,17 @@ export const PosFinanceView: React.FC<Props> = ({
               {/* Fechamento da Venda */}
               <form
                 onSubmit={handleCheckout}
-                className="tech-surface tech-reticle border border-slate-200 rounded-xl p-5 space-y-4"
+                noValidate
+                className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl p-5 space-y-4"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-semibold text-[#090B0E]">
+                  <h2 className="font-display text-base font-semibold text-white">
                     Fechamento da Venda
                   </h2>
                   <button
                     type="button"
                     onClick={() => setSubTab('comissoes')}
-                    className="text-xs font-semibold text-amber-700 hover:text-[#090B0E] cursor-pointer whitespace-nowrap"
+                    className="text-xs font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
                   >
                     Ver comissões da equipe
                   </button>
@@ -2243,7 +2464,7 @@ export const PosFinanceView: React.FC<Props> = ({
                 <div className="space-y-2">
                   <div className="flex gap-1.5">
                     <div className="relative flex-1">
-                      <Barcode className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <Barcode className="w-3.5 h-3.5 text-[#F5C451] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={quickCheckoutBarcode}
@@ -2255,7 +2476,7 @@ export const PosFinanceView: React.FC<Props> = ({
                           }
                         }}
                         placeholder="Bipar código de barras ou SKU rápido..."
-                        className="w-full pl-8 pr-2.5 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                        className="w-full pl-8 pr-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                       />
                     </div>
                     <button
@@ -2271,28 +2492,76 @@ export const PosFinanceView: React.FC<Props> = ({
                     value={selectedOSId}
                     onChange={(e) => loadOSIntoCart(e.target.value)}
                     aria-label="Importar Ordem de Serviço"
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     <option value="">Importar Ordem de Serviço para recebimento...</option>
                     {orders
                       .filter((o) => o.status !== 'cancelado')
                       .map((o) => {
                         const alreadyPaid = isOrderPaidInFinance(o, sales);
+                        const remaining = Math.max(0, o.totalAmount - o.depositAmount);
                         return (
                           <option key={o.id} value={o.id} disabled={alreadyPaid}>
-                            {o.orderNumber} · {o.customerName} (Saldo:{' '}
-                            {formatBRL(Math.max(0, o.totalAmount - o.depositAmount))})
+                            {o.orderNumber} · {o.customerName} · Completo {formatBRL(o.totalAmount)}
+                            {o.depositAmount > 0 ? ` (Saldo ${formatBRL(remaining)})` : ''}
                             {alreadyPaid ? ' [Já paga no Caixa]' : ''}
                           </option>
                         );
                       })}
                   </select>
 
+                  {(() => {
+                    const activeLinkedOS = selectedOSId
+                      ? orders.find((o) => o.id === selectedOSId)
+                      : undefined;
+                    if (!activeLinkedOS) return null;
+                    const remaining = Math.max(
+                      0,
+                      activeLinkedOS.totalAmount - activeLinkedOS.depositAmount
+                    );
+                    return (
+                      <div className="p-2.5 rounded-lg bg-[#F5C451]/[0.08] border border-[#F5C451]/35 text-xs space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                          <span className="text-slate-300">
+                            O.S. {activeLinkedOS.orderNumber} · Valor completo:{' '}
+                            <strong className="text-[#F5C451]">
+                              {formatBRL(activeLinkedOS.totalAmount)}
+                            </strong>
+                          </span>
+                          {activeLinkedOS.depositAmount > 0 && (
+                            <span className="text-amber-200">
+                              Entrada abatida: {formatBRL(activeLinkedOS.depositAmount)} · Saldo:{' '}
+                              <strong className="text-white">{formatBRL(remaining)}</strong>
+                            </span>
+                          )}
+                        </div>
+                        {activeLinkedOS.depositAmount > 0 && remaining > 0 && (
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F5C451]/25">
+                            <span className="text-[11px] text-amber-200">
+                              {chargeFullOrderAmount
+                                ? 'Cobrando valor completo da O.S. nesta venda.'
+                                : 'Cobrando apenas o saldo restante (descontando a entrada).'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleOrderFullAmountInCart(activeLinkedOS)}
+                              className="px-2 py-1 text-[11px] font-semibold text-[#F5C451] bg-[#050506] border border-[#F5C451]/45 rounded hover:bg-[#F5C451]/15 cursor-pointer shrink-0"
+                            >
+                              {chargeFullOrderAmount
+                                ? 'Cobrar só o saldo'
+                                : 'Cobrar valor completo'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setShowCustomItem((v) => !v)}
-                      className="text-xs font-semibold text-amber-700 hover:text-[#090B0E] cursor-pointer whitespace-nowrap"
+                      className="text-xs font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
                     >
                       {showCustomItem ? 'Fechar item avulso' : '+ Item / Serviço avulso'}
                     </button>
@@ -2302,23 +2571,23 @@ export const PosFinanceView: React.FC<Props> = ({
                         setSubTab('bip');
                         onNavigateTab?.('bip');
                       }}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#090B0E] cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
                     >
-                      <ScanLine className="w-3.5 h-3.5 text-amber-600" />
+                      <ScanLine className="w-3.5 h-3.5 text-[#F5C451]" />
                       <span>Abrir área de bipagem</span>
                     </button>
                   </div>
                 </div>
 
                 {showCustomItem && (
-                  <div className="grid sm:grid-cols-12 gap-2 p-3 tech-inset border border-slate-200 rounded-lg ideal-pop">
+                  <div className="grid sm:grid-cols-12 gap-2 p-3 tech-inset border border-[#D4AF37]/20 rounded-lg ideal-pop">
                     <input
                       type="text"
                       maxLength={80}
                       value={customItemName}
                       onChange={(e) => setCustomItemName(e.target.value)}
                       placeholder="Ex.: Ajuste de haste / Solda simples"
-                      className="sm:col-span-6 px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                      className="sm:col-span-6 px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <input
                       type="number"
@@ -2327,7 +2596,7 @@ export const PosFinanceView: React.FC<Props> = ({
                       value={customItemPrice}
                       onChange={(e) => setCustomItemPrice(e.target.value)}
                       placeholder="Valor (R$)"
-                      className="sm:col-span-3 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                      className="sm:col-span-3 px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                     <button
                       type="button"
@@ -2340,44 +2609,44 @@ export const PosFinanceView: React.FC<Props> = ({
                 )}
 
                 {cart.length === 0 ? (
-                  <div className="py-6 px-4 text-center space-y-2 border border-dashed border-slate-300 rounded-lg bg-slate-50">
-                    <p className="text-xs text-slate-500">
+                  <div className="py-6 px-4 text-center space-y-2 border border-dashed border-[#D4AF37]/25 rounded-lg bg-[#050506]/60">
+                    <p className="text-xs text-slate-400">
                       Importe uma O.S., adicione um serviço avulso ou envie produtos pela área individual de bipagem.
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-200 tech-inset border border-slate-200 rounded-lg px-3">
+                  <div className="divide-y divide-white/10 tech-inset border border-[#D4AF37]/20 rounded-lg px-3">
                     {cart.map((item) => (
                       <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
                         <div className="min-w-0">
-                          <p className="font-medium text-slate-900 truncate">{item.name}</p>
-                          <p className="text-xs font-mono text-slate-500 tabular-nums">
+                          <p className="font-medium text-white truncate">{item.name}</p>
+                          <p className="text-xs font-mono text-slate-400 tabular-nums">
                             {item.qty}x {formatBRL(item.price)}
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <div className="inline-flex items-center border border-slate-300 rounded-md bg-white">
+                          <div className="inline-flex items-center border border-[#D4AF37]/25 rounded-md bg-[#050506]">
                             <button
                               type="button"
                               onClick={() => updateCartQty(item.id, -1)}
-                              className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                              className="p-1 text-slate-400 hover:text-white cursor-pointer"
                               aria-label="Diminuir quantidade"
                             >
                               <Minus className="w-3 h-3" />
                             </button>
-                            <span className="px-1.5 text-xs font-mono text-slate-900 tabular-nums">
+                            <span className="px-1.5 text-xs font-mono text-white tabular-nums">
                               {item.qty}
                             </span>
                             <button
                               type="button"
                               onClick={() => updateCartQty(item.id, 1)}
-                              className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                              className="p-1 text-slate-400 hover:text-white cursor-pointer"
                               aria-label="Aumentar quantidade"
                             >
                               <Plus className="w-3 h-3" />
                             </button>
                           </div>
-                          <span className="font-mono text-xs font-bold text-[#090B0E] tabular-nums w-20 text-right">
+                          <span className="font-mono text-xs font-bold text-[#F5C451] tabular-nums w-20 text-right">
                             {formatBRL(item.price * item.qty)}
                           </span>
                           <button
@@ -2385,7 +2654,7 @@ export const PosFinanceView: React.FC<Props> = ({
                             onClick={() =>
                               setCart((prev) => prev.filter((i) => i.id !== item.id))
                             }
-                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                            className="text-slate-400 hover:text-rose-400 cursor-pointer"
                             aria-label="Remover item"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -2397,15 +2666,15 @@ export const PosFinanceView: React.FC<Props> = ({
                 )}
 
                 {/* Seleção rápida do Funcionário Responsável */}
-                <div className="tech-inset border border-slate-200 rounded-lg p-3 space-y-2.5">
+                <div className="tech-inset border border-[#D4AF37]/20 rounded-lg p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-slate-700">
+                    <label className="text-xs font-semibold text-slate-200">
                       Funcionário responsável pela venda
                     </label>
                     <button
                       type="button"
                       onClick={openNewStaffModal}
-                      className="text-[11px] font-semibold text-amber-700 hover:text-[#090B0E] cursor-pointer whitespace-nowrap"
+                      className="text-[11px] font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
                     >
                       + Novo funcionário
                     </button>
@@ -2417,8 +2686,8 @@ export const PosFinanceView: React.FC<Props> = ({
                       onClick={() => handleSelectEmployeeForSale('')}
                       className={`px-2.5 py-1.5 text-xs font-medium rounded-md border ideal-pill-pop cursor-pointer whitespace-nowrap ${
                         sellerId === ''
-                          ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                          ? 'tech-nav-active border-[#F5C451] font-semibold'
+                          : 'bg-[#050506] text-slate-300 border-[#D4AF37]/25 hover:text-white hover:bg-white/[0.06]'
                       }`}
                     >
                       Balcão (0%)
@@ -2432,8 +2701,8 @@ export const PosFinanceView: React.FC<Props> = ({
                           onClick={() => handleSelectEmployeeForSale(emp.id)}
                           className={`px-2.5 py-1.5 text-xs font-medium rounded-md border ideal-pill-pop cursor-pointer whitespace-nowrap ${
                             selected
-                              ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                              ? 'tech-nav-active border-[#F5C451] font-semibold'
+                              : 'bg-[#050506] text-slate-300 border-[#D4AF37]/25 hover:text-white hover:bg-white/[0.06]'
                           }`}
                         >
                           {emp.name} · {emp.commissionRate}%
@@ -2443,8 +2712,8 @@ export const PosFinanceView: React.FC<Props> = ({
                   </div>
 
                   {selectedSeller && (
-                    <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-200 text-xs">
-                      <span className="text-slate-600">
+                    <div className="flex items-center justify-between gap-3 pt-1 border-t border-[#D4AF37]/20 text-xs">
+                      <span className="text-slate-400">
                         {ROLE_LABELS[selectedSeller.role]} · Ajuste % nesta venda:
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -2455,9 +2724,9 @@ export const PosFinanceView: React.FC<Props> = ({
                           step="0.5"
                           value={customCommRate !== '' ? customCommRate : String(baseCommissionRate)}
                           onChange={(e) => setCustomCommRate(e.target.value)}
-                          className="w-16 px-2 py-1 text-right font-mono text-xs bg-white border border-slate-300 text-slate-900 rounded focus:outline-none focus:border-amber-500"
+                          className="w-16 px-2 py-1 text-right font-mono text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded focus:outline-none focus:border-[#F5C451]"
                         />
-                        <span className="text-slate-500 font-mono">%</span>
+                        <span className="text-slate-400 font-mono">%</span>
                       </div>
                     </div>
                   )}
@@ -2465,7 +2734,7 @@ export const PosFinanceView: React.FC<Props> = ({
 
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
                       Cliente (busca rápida CPF / Nome)
                     </label>
                     <div className="relative mb-1.5">
@@ -2475,13 +2744,13 @@ export const PosFinanceView: React.FC<Props> = ({
                         value={checkoutCustomerSearch}
                         onChange={(e) => setCheckoutCustomerSearch(e.target.value)}
                         placeholder="Filtrar por nome, CPF ou WhatsApp..."
-                        className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                        className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                       />
                     </div>
                     <select
                       value={customerId}
                       onChange={(e) => setCustomerId(e.target.value)}
-                      className="w-full px-2.5 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                      className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     >
                       <option value="">Consumidor Balcão</option>
                       {filteredCheckoutCustomers.map((c) => (
@@ -2494,13 +2763,13 @@ export const PosFinanceView: React.FC<Props> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
                       Forma de pagamento
                     </label>
                     <select
                       value={paymentMethod}
                       onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                      className="w-full px-2.5 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                      className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     >
                       {Object.entries(PAYMENT_LABELS).map(([k, label]) => (
                         <option key={k} value={k}>
@@ -2512,13 +2781,13 @@ export const PosFinanceView: React.FC<Props> = ({
 
                   {activePromos.length > 0 && (
                     <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
                         Campanha / Promoção Ativa
                       </label>
                       <select
                         value={selectedPromoId}
                         onChange={(e) => applyPromoSelection(e.target.value)}
-                        className="w-full px-2.5 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                        className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                       >
                         <option value="">Sem promoção selecionada...</option>
                         {activePromos.map((p) => (
@@ -2531,7 +2800,7 @@ export const PosFinanceView: React.FC<Props> = ({
                   )}
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
                       Desconto (R$) · Limite {ROLE_DISCOUNT_LIMITS[operatorRole]}%
                     </label>
                     <input
@@ -2543,18 +2812,18 @@ export const PosFinanceView: React.FC<Props> = ({
                         setDiscount(e.target.value);
                         setSelectedPromoId('');
                       }}
-                      className="w-full px-2.5 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                      className="w-full px-2.5 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
                       Documento Fiscal
                     </label>
                     <select
                       value={fiscalType}
                       onChange={(e) => setFiscalType(e.target.value as FiscalType)}
-                      className="w-full px-2.5 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                      className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     >
                       <option value="nfce">NFC-e (Cupom Fiscal)</option>
                       <option value="nfe">NF-e (Nota Grande)</option>
@@ -2563,17 +2832,17 @@ export const PosFinanceView: React.FC<Props> = ({
                   </div>
 
                   {exceedsRoleLimit && (
-                    <div className="sm:col-span-2 p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs space-y-1.5">
-                      <p className="font-semibold text-amber-900">
+                    <div className="sm:col-span-2 p-2.5 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/40 text-xs space-y-1.5">
+                      <p className="font-semibold text-[#F5C451]">
                         Desconto de {discountCheck.percent}% excede o teto de{' '}
                         {ROLE_DISCOUNT_LIMITS[operatorRole]}% ({ROLE_LABELS[operatorRole]}).
                       </p>
-                      <label className="inline-flex items-center gap-2 text-amber-900 cursor-pointer">
+                      <label className="inline-flex items-center gap-2 text-amber-200 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={managerDiscountOverride}
                           onChange={(e) => setManagerDiscountOverride(e.target.checked)}
-                          className="accent-amber-600"
+                          className="accent-[#F5C451]"
                         />
                         <span>Autorização do Gerente concedida (registrar na Auditoria)</span>
                       </label>
@@ -2584,36 +2853,56 @@ export const PosFinanceView: React.FC<Props> = ({
                     paymentMethod === 'crediario' ||
                     paymentMethod === 'link_pagamento' ||
                     paymentMethod === 'boleto') && (
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Parcelas (
-                        {paymentMethod === 'crediario'
-                          ? 'Carnê mensal'
-                          : paymentMethod === 'boleto'
-                            ? 'Boleto mensal'
-                            : paymentMethod === 'link_pagamento'
-                              ? 'Link de pagamento'
-                              : 'Cartão'}
-                        )
-                      </label>
-                      <select
-                        value={installmentsCount}
-                        onChange={(e) => setInstallmentsCount(Number(e.target.value))}
-                        className="w-full px-2.5 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
-                      >
-                        {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
-                          <option key={n} value={n}>
-                            {n}x de {formatBRL(finalTotal / n)}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="sm:col-span-2 space-y-2">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Parcelas (
+                          {paymentMethod === 'crediario'
+                            ? 'Carnê mensal'
+                            : paymentMethod === 'boleto'
+                              ? 'Boleto mensal'
+                              : paymentMethod === 'link_pagamento'
+                                ? 'Link de pagamento'
+                                : 'Cartão'}
+                          )
+                        </label>
+                        <select
+                          value={installmentsCount}
+                          onChange={(e) => setInstallmentsCount(Number(e.target.value))}
+                          className="w-full px-2.5 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                        >
+                          {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                            <option key={n} value={n}>
+                              {n}x de {formatBRL(finalTotal / n)} · Completo {formatBRL(finalTotal)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {(paymentMethod === 'crediario' || paymentMethod === 'boleto') && (
+                        <div className="p-3 rounded-lg bg-[#050506] border border-[#F5C451]/35 text-white text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-300">Valor completo do carnê</span>
+                            <span className="font-mono text-sm font-bold text-[#F5C451] tabular-nums">
+                              {formatBRL(finalTotal)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 font-mono tabular-nums">
+                            <span>
+                              Parcelamento: {installmentsCount}x de{' '}
+                              {formatBRL(finalTotal / Math.max(1, installmentsCount))}
+                            </span>
+                            <span>1º vencimento: {formatDateBR(addDaysISO(30))}</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {paymentMethod === 'dinheiro' && (
-                    <div className="sm:col-span-2 grid grid-cols-2 gap-3 p-3 tech-inset border border-slate-200 rounded-lg">
+                    <div className="sm:col-span-2 grid grid-cols-2 gap-3 p-3 tech-inset border border-[#D4AF37]/20 rounded-lg">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
                           Valor recebido (R$)
                         </label>
                         <input
@@ -2623,12 +2912,12 @@ export const PosFinanceView: React.FC<Props> = ({
                           value={cashReceived}
                           onChange={(e) => setCashReceived(e.target.value)}
                           placeholder={finalTotal.toFixed(2)}
-                          className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                          className="w-full px-2.5 py-1.5 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
                       </div>
                       <div className="flex flex-col justify-center">
-                        <span className="text-[11px] text-slate-500">Troco calculado</span>
-                        <span className="font-mono text-base font-bold text-emerald-600 tabular-nums">
+                        <span className="text-[11px] text-slate-400">Troco calculado</span>
+                        <span className="font-mono text-base font-bold text-emerald-400 tabular-nums">
                           {formatBRL(trocoAmount)}
                         </span>
                       </div>
@@ -2636,24 +2925,24 @@ export const PosFinanceView: React.FC<Props> = ({
                   )}
                 </div>
 
-                <div className="border-t border-slate-200 pt-3 space-y-1.5 text-sm">
-                  <div className="flex justify-between text-slate-500">
+                <div className="border-t border-[#D4AF37]/20 pt-3 space-y-1.5 text-sm">
+                  <div className="flex justify-between text-slate-400">
                     <span>Subtotal</span>
-                    <span className="font-mono tabular-nums text-slate-800">{formatBRL(subtotal)}</span>
+                    <span className="font-mono tabular-nums text-slate-200">{formatBRL(subtotal)}</span>
                   </div>
                   {selectedSeller && (
-                    <div className="flex justify-between text-xs text-slate-600">
+                    <div className="flex justify-between text-xs text-slate-400">
                       <span>
                         Comissão {selectedSeller.name} ({commissionRate}%)
                       </span>
-                      <span className="font-mono font-semibold text-amber-700 tabular-nums">
+                      <span className="font-mono font-semibold text-[#F5C451] tabular-nums">
                         {formatBRL(commissionAmount)}
                       </span>
                     </div>
                   )}
-                  <div className="flex justify-between text-base font-bold text-[#090B0E]">
+                  <div className="flex justify-between text-base font-bold text-white">
                     <span>Total a pagar</span>
-                    <span className="font-mono text-[#090B0E] tabular-nums">{formatBRL(finalTotal)}</span>
+                    <span className="font-mono text-[#F5C451] tabular-nums">{formatBRL(finalTotal)}</span>
                   </div>
                 </div>
 
@@ -2675,7 +2964,7 @@ export const PosFinanceView: React.FC<Props> = ({
         <div className="space-y-6 ideal-pop">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg">
+              <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg">
                 {[
                   { id: 'today', label: 'Hoje' },
                   { id: '7d', label: '7 dias' },
@@ -2688,8 +2977,8 @@ export const PosFinanceView: React.FC<Props> = ({
                     onClick={() => setCommPeriod(p.id as CommissionPeriod)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
                       commPeriod === p.id
-                        ? 'bg-[#090B0E] text-[#FFD000] border border-[#090B0E] font-semibold'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+                        ? 'tech-nav-active border border-[#F5C451] font-semibold'
+                        : 'text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent'
                     }`}
                   >
                     {p.label}
@@ -2697,14 +2986,14 @@ export const PosFinanceView: React.FC<Props> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg">
+              <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg">
                 <button
                   type="button"
                   onClick={() => setCommissionMode('faturamento')}
                   className={`px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
                     commissionMode === 'faturamento'
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   Base: Faturamento
@@ -2714,8 +3003,8 @@ export const PosFinanceView: React.FC<Props> = ({
                   onClick={() => setCommissionMode('margem')}
                   className={`px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
                     commissionMode === 'margem'
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   Base: Margem
@@ -2727,7 +3016,7 @@ export const PosFinanceView: React.FC<Props> = ({
                 value={staffFilterText}
                 onChange={(e) => setStaffFilterText(e.target.value)}
                 placeholder="Filtrar funcionário ou função..."
-                className="px-3 py-2 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500 w-52"
+                className="px-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451] w-52"
               />
             </div>
 
@@ -2735,17 +3024,17 @@ export const PosFinanceView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleExportCommissionsCSV}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 tech-surface border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 tech-surface border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap ideal-pill-pop"
               >
-                <Download className="w-3.5 h-3.5 text-amber-600" />
+                <Download className="w-3.5 h-3.5 text-[#F5C451]" />
                 <span>Exportar CSV</span>
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 tech-surface border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 tech-surface border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap ideal-pill-pop"
               >
-                <Printer className="w-3.5 h-3.5 text-amber-600" />
+                <Printer className="w-3.5 h-3.5 text-[#F5C451]" />
                 <span>Imprimir Fechamento</span>
               </button>
               <button
@@ -2761,65 +3050,65 @@ export const PosFinanceView: React.FC<Props> = ({
 
           {/* KPIs */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="tech-surface ideal-card-pop border border-slate-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs text-slate-500">Faturamento no período</p>
-              <p className="font-mono text-xl font-bold text-[#090B0E] tabular-nums">
+            <div className="tech-surface ideal-card-pop border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-400">Faturamento no período</p>
+              <p className="font-mono text-xl font-bold text-white tabular-nums">
                 {formatBRL(commissionKPIs.totalSold)}
               </p>
-              <p className="text-xs text-slate-500 font-mono tabular-nums">
+              <p className="text-xs text-slate-400 font-mono tabular-nums">
                 {commissionKPIs.totalCount} {commissionKPIs.totalCount === 1 ? 'venda válida' : 'vendas válidas'}
               </p>
             </div>
 
-            <div className="tech-surface ideal-card-pop border border-slate-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs text-slate-500">
+            <div className="tech-surface ideal-card-pop border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-400">
                 Comissões ({commissionMode === 'faturamento' ? 's/ Faturamento' : 's/ Margem'})
               </p>
-              <p className="font-mono text-xl font-bold text-amber-700 tabular-nums">
+              <p className="font-mono text-xl font-bold text-[#F5C451] tabular-nums">
                 {formatBRL(commissionKPIs.totalComm)}
               </p>
-              <p className="text-xs text-slate-500 font-mono tabular-nums">
+              <p className="text-xs text-slate-400 font-mono tabular-nums">
                 {commissionKPIs.totalSold > 0
                   ? `${((commissionKPIs.totalComm / commissionKPIs.totalSold) * 100).toFixed(1)}% sobre vendas`
                   : '0,0% sobre vendas'}
               </p>
             </div>
 
-            <div className="tech-surface ideal-card-pop border border-slate-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs text-slate-500">Ticket médio geral</p>
-              <p className="font-mono text-xl font-bold text-[#090B0E] tabular-nums">
+            <div className="tech-surface ideal-card-pop border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-400">Ticket médio geral</p>
+              <p className="font-mono text-xl font-bold text-white tabular-nums">
                 {formatBRL(commissionKPIs.avgTicket)}
               </p>
-              <p className="text-xs text-slate-500">Por atendimento concluído</p>
+              <p className="text-xs text-slate-400">Por atendimento concluído</p>
             </div>
 
-            <div className="tech-surface ideal-card-pop border border-slate-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs text-slate-500">Equipe organizada</p>
-              <p className="font-mono text-xl font-bold text-[#090B0E] tabular-nums">
+            <div className="tech-surface ideal-card-pop border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-400">Equipe organizada</p>
+              <p className="font-mono text-xl font-bold text-white tabular-nums">
                 {commissionKPIs.activeCount} / {commissionKPIs.totalStaff}
               </p>
-              <p className="text-xs text-slate-500 font-mono tabular-nums">
+              <p className="text-xs text-slate-400 font-mono tabular-nums">
                 Taxa média {commissionKPIs.avgRate.toFixed(1)}%
               </p>
             </div>
           </div>
 
-          <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#D4AF37]/20 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-amber-600" />
-                <h2 className="font-display text-sm font-semibold text-[#090B0E]">
+                <Users className="w-4 h-4 text-[#F5C451]" />
+                <h2 className="font-display text-sm font-semibold text-white">
                   Ranking de Funcionários e Cálculo de Comissões
                 </h2>
               </div>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-400">
                 Clique em um funcionário para abrir o extrato de vendas
               </span>
             </div>
 
             {employeeCommissionRows.length === 0 ? (
               <div className="p-10 text-center space-y-3">
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-slate-400">
                   Nenhum funcionário cadastrado para exibir comissões.
                 </p>
                 <button
@@ -2833,7 +3122,7 @@ export const PosFinanceView: React.FC<Props> = ({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
+                  <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                     <tr>
                       <th className="text-left font-medium px-4 py-2.5">Funcionário</th>
                       <th className="text-right font-medium px-4 py-2.5">Taxa (%)</th>
@@ -2844,7 +3133,7 @@ export const PosFinanceView: React.FC<Props> = ({
                       <th className="text-right font-medium px-4 py-2.5 no-print">Ações</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-white/10">
                     {employeeCommissionRows.map((row) => {
                       const isSelected = selectedEmployeeRow?.key === row.key;
                       return (
@@ -2852,18 +3141,18 @@ export const PosFinanceView: React.FC<Props> = ({
                           key={row.key}
                           onClick={() => setSelectedEmployeeKey(row.key)}
                           className={`cursor-pointer transition-colors ${
-                            isSelected ? 'bg-amber-50/70' : 'hover:bg-slate-50'
+                            isSelected ? 'bg-[#F5C451]/[0.08]' : 'hover:bg-white/[0.04]'
                           }`}
                         >
                           <td className="px-4 py-3">
                             <p
                               className={`font-medium ${
-                                row.active ? 'text-slate-900' : 'text-slate-400 line-through'
+                                row.active ? 'text-white' : 'text-slate-500 line-through'
                               }`}
                             >
                               {row.name}
                             </p>
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-slate-400">
                               {row.roleLabel}
                               {!row.active ? ' · Inativo' : ''}
                             </p>
@@ -2888,24 +3177,24 @@ export const PosFinanceView: React.FC<Props> = ({
                                     )
                                   }
                                   aria-label={`Comissão de ${row.name}`}
-                                  className="w-16 px-2 py-1 text-right font-mono text-xs bg-white border border-slate-300 text-slate-900 rounded focus:outline-none focus:border-amber-500 tabular-nums"
+                                  className="w-16 px-2 py-1 text-right font-mono text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded focus:outline-none focus:border-[#F5C451] tabular-nums"
                                 />
-                                <span className="text-xs font-mono text-slate-500">%</span>
+                                <span className="text-xs font-mono text-slate-400">%</span>
                               </div>
                             ) : (
-                              <span className="font-mono text-xs text-slate-400 tabular-nums">—</span>
+                              <span className="font-mono text-xs text-slate-500 tabular-nums">—</span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 tabular-nums">
+                          <td className="px-4 py-3 text-right font-mono text-xs text-slate-300 tabular-nums">
                             {row.salesCount}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono text-xs text-slate-900 tabular-nums">
+                          <td className="px-4 py-3 text-right font-mono text-xs text-white tabular-nums">
                             {formatBRL(row.salesTotal)}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 tabular-nums">
+                          <td className="px-4 py-3 text-right font-mono text-xs text-slate-400 tabular-nums">
                             {formatBRL(row.avgTicket)}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono text-xs font-bold text-amber-700 tabular-nums">
+                          <td className="px-4 py-3 text-right font-mono text-xs font-bold text-[#F5C451] tabular-nums">
                             {formatBRL(row.commissionTotal)}
                           </td>
                           <td
@@ -2916,7 +3205,7 @@ export const PosFinanceView: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => setSelectedEmployeeKey(row.key)}
-                                className="text-xs font-semibold text-amber-700 hover:text-[#090B0E] cursor-pointer whitespace-nowrap"
+                                className="text-xs font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
                               >
                                 Extrato
                               </button>
@@ -2924,7 +3213,7 @@ export const PosFinanceView: React.FC<Props> = ({
                                 <button
                                   type="button"
                                   onClick={() => openEditStaffModal(row.member!)}
-                                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
                                   title="Editar funcionário"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
@@ -2943,20 +3232,20 @@ export const PosFinanceView: React.FC<Props> = ({
 
           {/* Extrato Individual */}
           {selectedEmployeeRow && (
-            <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#D4AF37]/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
-                  <h3 className="font-display text-base font-semibold text-[#090B0E]">
+                  <h3 className="font-display text-base font-semibold text-white">
                     Extrato de Vendas — {selectedEmployeeRow.name}
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-400">
                     {selectedEmployeeRow.roleLabel} · {selectedEmployeeRow.salesCount}{' '}
                     {selectedEmployeeRow.salesCount === 1 ? 'venda' : 'vendas'} · Vendido{' '}
-                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    <span className="font-mono font-semibold text-white tabular-nums">
                       {formatBRL(selectedEmployeeRow.salesTotal)}
                     </span>{' '}
                     · Comissão acumulada{' '}
-                    <span className="font-mono text-amber-700 font-bold tabular-nums">
+                    <span className="font-mono text-[#F5C451] font-bold tabular-nums">
                       {formatBRL(selectedEmployeeRow.commissionTotal)}
                     </span>
                   </p>
@@ -2965,22 +3254,22 @@ export const PosFinanceView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => openEditStaffModal(selectedEmployeeRow.member!)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer w-fit no-print whitespace-nowrap ideal-pill-pop"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer w-fit no-print whitespace-nowrap ideal-pill-pop"
                   >
-                    <Pencil className="w-3.5 h-3.5 text-amber-600" />
+                    <Pencil className="w-3.5 h-3.5 text-[#F5C451]" />
                     <span>Configurar taxa / cargo</span>
                   </button>
                 )}
               </div>
 
               {selectedEmployeeRow.sales.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
+                <div className="p-8 text-center text-xs text-slate-400">
                   Nenhuma venda atribuída a {selectedEmployeeRow.name} no período selecionado.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
-                    <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
+                    <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                       <tr>
                         <th className="text-left font-medium px-4 py-2.5">Venda / Data</th>
                         <th className="text-left font-medium px-4 py-2.5">Cliente / Itens</th>
@@ -2991,34 +3280,34 @@ export const PosFinanceView: React.FC<Props> = ({
                         <th className="text-right font-medium px-4 py-2.5 no-print">Ações</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200">
+                    <tbody className="divide-y divide-white/10">
                       {selectedEmployeeRow.sales.map((sale) => (
-                        <tr key={sale.id} className="hover:bg-slate-50">
+                        <tr key={sale.id} className="hover:bg-white/[0.04]">
                           <td className="px-4 py-2.5">
-                            <p className="font-mono text-xs font-bold text-[#090B0E] tabular-nums">
+                            <p className="font-mono text-xs font-bold text-[#F5C451] tabular-nums">
                               {sale.saleNumber}
                             </p>
-                            <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            <p className="font-mono text-[11px] text-slate-400 tabular-nums">
                               {formatDateTimeBR(getSaleDate(sale))}
                             </p>
                           </td>
                           <td className="px-4 py-2.5 max-w-xs">
-                            <p className="text-sm font-medium text-slate-900">
+                            <p className="text-sm font-medium text-white">
                               {sale.customerName}
                             </p>
-                            <p className="text-xs text-slate-500 truncate">{sale.itemsSummary}</p>
+                            <p className="text-xs text-slate-400 truncate">{sale.itemsSummary}</p>
                           </td>
-                          <td className="px-4 py-2.5 text-xs text-slate-600">
+                          <td className="px-4 py-2.5 text-xs text-slate-300">
                             {PAYMENT_LABELS[sale.paymentMethod]}
                             {sale.installmentsCount > 1 ? ` (${sale.installmentsCount}x)` : ''}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-900 tabular-nums">
+                          <td className="px-4 py-2.5 text-right font-mono text-xs text-white tabular-nums">
                             {formatBRL(sale.totalAmount)}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-500 tabular-nums">
+                          <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-400 tabular-nums">
                             {sale.commissionRate}%
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs font-bold text-amber-700 tabular-nums">
+                          <td className="px-4 py-2.5 text-right font-mono text-xs font-bold text-[#F5C451] tabular-nums">
                             {formatBRL(computeSaleCommissionByMode(sale))}
                           </td>
                           <td className="px-4 py-2.5 text-right no-print">
@@ -3026,7 +3315,7 @@ export const PosFinanceView: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => setReceiptSale(sale)}
-                                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                className="p-1 text-slate-400 hover:text-white cursor-pointer"
                                 title="Ver comprovante"
                               >
                                 <Receipt className="w-4 h-4" />
@@ -3034,7 +3323,7 @@ export const PosFinanceView: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => handleRefundSale(sale)}
-                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
                                 title="Estornar venda"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
@@ -3054,15 +3343,15 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* ABA 3: VENDAS & NOTAS FISCAIS */}
       {subTab === 'vendas' && (
-        <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden ideal-pop">
+        <div className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden ideal-pop">
           {scopedSales.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
+            <div className="p-10 text-center text-sm text-slate-400">
               Nenhuma venda registrada ainda.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
+                <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                   <tr>
                     <th className="text-left font-medium px-4 py-2.5">Venda</th>
                     <th className="text-left font-medium px-4 py-2.5">Cliente / Itens</th>
@@ -3073,50 +3362,50 @@ export const PosFinanceView: React.FC<Props> = ({
                     <th className="text-right font-medium px-4 py-2.5">Ações</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-white/10">
                   {scopedSales.map((sale) => {
                     const isCancelled = sale.status === 'cancelado';
                     return (
                       <tr
                         key={sale.id}
-                        className={isCancelled ? 'bg-rose-50/40 opacity-75' : 'hover:bg-slate-50'}
+                        className={isCancelled ? 'bg-rose-500/[0.06] opacity-75' : 'hover:bg-white/[0.04]'}
                       >
-                        <td className="px-4 py-3 font-mono text-xs font-bold text-[#090B0E] tabular-nums">
+                        <td className="px-4 py-3 font-mono text-xs font-bold text-[#F5C451] tabular-nums">
                           <p>{sale.saleNumber}</p>
                           {isCancelled && (
-                            <span className="text-[10px] font-sans font-semibold text-rose-600">
+                            <span className="text-[10px] font-sans font-semibold text-rose-400">
                               Estornada
                             </span>
                           )}
                         </td>
                         <td className="px-4 py-3 max-w-xs">
-                          <p className="font-medium text-slate-900">{sale.customerName}</p>
-                          <p className="text-xs text-slate-500 truncate">{sale.itemsSummary}</p>
+                          <p className="font-medium text-white">{sale.customerName}</p>
+                          <p className="text-xs text-slate-400 truncate">{sale.itemsSummary}</p>
                         </td>
                         <td className="px-4 py-3 text-xs">
-                          <p className="font-medium text-slate-700">{sale.sellerName || 'Balcão'}</p>
-                          <p className="font-mono font-semibold text-amber-700 tabular-nums">
+                          <p className="font-medium text-slate-200">{sale.sellerName || 'Balcão'}</p>
+                          <p className="font-mono font-semibold text-[#F5C451] tabular-nums">
                             {sale.commissionRate}% · {formatBRL(sale.commissionAmount)}
                           </p>
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">
+                        <td className="px-4 py-3 text-xs text-slate-300">
                           {PAYMENT_LABELS[sale.paymentMethod]}
                           {sale.installmentsCount > 1 ? ` (${sale.installmentsCount}x)` : ''}
                         </td>
                         <td className="px-4 py-3 text-xs">
                           {sale.fiscalStatus === 'emitida' ? (
-                            <span className="font-mono font-medium text-emerald-700">
+                            <span className="font-mono font-medium text-emerald-400">
                               {sale.fiscalNumber || 'Emitida'}
                             </span>
                           ) : (
-                            <span className="text-slate-500">
+                            <span className="text-slate-400">
                               {FISCAL_STATUS_LABELS[sale.fiscalStatus]}
                             </span>
                           )}
                         </td>
                         <td
                           className={`px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums ${
-                            isCancelled ? 'line-through text-rose-600' : 'text-slate-900'
+                            isCancelled ? 'line-through text-rose-400' : 'text-white'
                           }`}
                         >
                           {formatBRL(sale.totalAmount)}
@@ -3128,15 +3417,15 @@ export const PosFinanceView: React.FC<Props> = ({
                                 <button
                                   type="button"
                                   onClick={() => emitFiscalDoc(sale, 'nfce')}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#090B0E] border border-amber-400 bg-amber-50 rounded hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#F5C451] border border-[#F5C451]/35 bg-[#F5C451]/12 rounded hover:bg-[#F5C451]/20 cursor-pointer whitespace-nowrap"
                                 >
-                                  <FileCheck2 className="w-3.5 h-3.5 text-amber-700" />
+                                  <FileCheck2 className="w-3.5 h-3.5 text-[#F5C451]" />
                                   <span>NFC-e</span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => emitFiscalDoc(sale, 'nfe')}
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded hover:bg-white/[0.1] cursor-pointer whitespace-nowrap"
                                 >
                                   <span>NF-e</span>
                                 </button>
@@ -3146,7 +3435,7 @@ export const PosFinanceView: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => handleRefundSale(sale)}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-rose-300 bg-rose-500/12 border border-rose-500/35 rounded hover:bg-rose-500/20 cursor-pointer whitespace-nowrap"
                                 title="Estornar venda / garantia"
                               >
                                 <RotateCcw className="w-3 h-3" />
@@ -3156,7 +3445,7 @@ export const PosFinanceView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => setReceiptSale(sale)}
-                              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                              className="p-1 text-slate-400 hover:text-white cursor-pointer"
                               title="Ver recibo / espelho fiscal"
                             >
                               <Receipt className="w-4 h-4" />
@@ -3175,86 +3464,393 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* ABA 4: CONTAS A RECEBER / CARNÊ */}
       {subTab === 'crediario' && (
-        <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden ideal-pop">
-          {scopedInstallments.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
-              Nenhuma parcela de crediário ou carnê registrada.
+        <div className="space-y-4 ideal-pop">
+          {/* Resumo Completo do Crediário */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="tech-surface border border-[#F5C451]/40 bg-[#F5C451]/[0.06] rounded-xl p-4 space-y-1">
+              <p className="text-xs font-medium text-slate-300">Valor Completo em Carnês</p>
+              <p className="font-mono text-xl font-bold text-[#F5C451] tabular-nums">
+                {formatBRL(crediarioKPIs.fullContractTotal)}
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {crediarioKPIs.contractsCount} contrato(s) de crediário ativo(s)
+              </p>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
-                  <tr>
-                    <th className="text-left font-medium px-4 py-2.5">Venda / Parcela</th>
-                    <th className="text-left font-medium px-4 py-2.5">Cliente</th>
-                    <th className="text-left font-medium px-4 py-2.5">Vencimento</th>
-                    <th className="text-right font-medium px-4 py-2.5">Valor</th>
-                    <th className="text-left font-medium px-4 py-2.5">Situação</th>
-                    <th className="text-right font-medium px-4 py-2.5">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {scopedInstallments.map((inst) => {
-                    const isOverdue = inst.status !== 'pago' && inst.dueDate < today;
-                    return (
-                      <tr key={inst.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-mono text-xs font-bold text-[#090B0E] tabular-nums">
-                          {inst.saleNumber} · {inst.installmentNumber}/{inst.totalInstallments}
-                        </td>
-                        <td className="px-4 py-3">
-                          <p className="font-medium text-slate-900">{inst.customerName}</p>
-                          <p className="text-xs font-mono text-slate-500">{inst.customerPhone}</p>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">
-                          {formatDateBR(inst.dueDate)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                          {formatBRL(inst.amount)}
-                        </td>
-                        <td className="px-4 py-3 text-xs font-semibold">
-                          {inst.status === 'pago' ? (
-                            <span className="text-emerald-700">
-                              Pago em {formatDateBR(inst.paidDate)}
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs font-medium text-slate-400">Total Já Recebido</p>
+              <p className="font-mono text-xl font-bold text-emerald-400 tabular-nums">
+                {formatBRL(crediarioKPIs.paidTotal)}
+              </p>
+              <p className="text-[11px] text-slate-400">Parcelas baixadas no carnê</p>
+            </div>
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs font-medium text-slate-400">Saldo a Receber</p>
+              <p className="font-mono text-xl font-bold text-[#F5C451] tabular-nums">
+                {formatBRL(crediarioKPIs.remainingTotal)}
+              </p>
+              <p className="text-[11px] text-slate-400">Parcelas futuras e em aberto</p>
+            </div>
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs font-medium text-slate-400">Em Atraso</p>
+              <p className="font-mono text-xl font-bold text-rose-400 tabular-nums">
+                {formatBRL(crediarioKPIs.overdueTotal)}
+              </p>
+              <p className="text-[11px] text-slate-400">Vencidas antes de hoje</p>
+            </div>
+          </div>
+
+          {/* Filtros e Alternância Carnês / Parcelas */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[220px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={crediarioSearch}
+                  onChange={(e) => setCrediarioSearch(e.target.value)}
+                  placeholder="Buscar cliente, venda ou O.S..."
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg">
+                {[
+                  { id: 'all', label: 'Todos' },
+                  { id: 'open', label: 'Em aberto' },
+                  { id: 'overdue', label: 'Vencidos' },
+                  { id: 'paid', label: 'Quitados' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCrediarioFilter(f.id as typeof crediarioFilter)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+                      crediarioFilter === f.id
+                        ? 'tech-nav-active font-semibold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg w-fit">
+              <button
+                type="button"
+                onClick={() => setCrediarioViewMode('contracts')}
+                className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
+                  crediarioViewMode === 'contracts'
+                    ? 'tech-nav-active font-semibold'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Por Carnê (Valor Completo)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCrediarioViewMode('installments')}
+                className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
+                  crediarioViewMode === 'installments'
+                    ? 'tech-nav-active font-semibold'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Todas as Parcelas
+              </button>
+            </div>
+          </div>
+
+          {crediarioViewMode === 'contracts' ? (
+            filteredCrediarioContracts.length === 0 ? (
+              <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-10 text-center text-sm text-slate-400">
+                Nenhum carnê ou crediário encontrado para este filtro.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredCrediarioContracts.map((contract) => (
+                  <div
+                    key={contract.saleId}
+                    className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden"
+                  >
+                    <div className="px-5 py-4 bg-white/[0.03] border-b border-[#D4AF37]/20 flex flex-wrap items-center justify-between gap-4">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-mono font-bold text-[#F5C451] tabular-nums">
+                            {contract.saleNumber}
+                          </span>
+                          {contract.linkedOrder && (
+                            <span className="font-mono text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 px-1.5 py-0.5 rounded">
+                              {contract.linkedOrder.orderNumber}
                             </span>
-                          ) : isOverdue ? (
-                            <span className="text-rose-600">Vencida</span>
-                          ) : (
-                            <span className="text-amber-700">Em aberto</span>
                           )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            {inst.status !== 'pago' && inst.customerPhone && (
-                              <a
-                                href={buildWhatsAppHref(
-                                  inst.customerPhone,
-                                  `Olá, ${inst.customerName.split(' ')[0]}! Lembrete da parcela ${inst.installmentNumber}/${inst.totalInstallments} (${formatBRL(inst.amount)}) com vencimento em ${formatDateBR(inst.dueDate)} na ${shop.name}.`
-                                )}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                                <span>Cobrar</span>
-                              </a>
-                            )}
-                            {inst.status !== 'pago' && (
-                              <button
-                                type="button"
-                                onClick={() => markInstallmentPaid(inst)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold tech-btn-gold rounded cursor-pointer"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Dar Baixa</span>
-                              </button>
-                            )}
+                          <span className="text-slate-400">
+                            {contract.paidCount}/{contract.totalCount} parcelas pagas
+                          </span>
+                          {contract.isFullyPaid ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 font-semibold">
+                              Carnê Quitado
+                            </span>
+                          ) : contract.hasOverdue ? (
+                            <span className="px-2 py-0.5 rounded bg-rose-500/12 border border-rose-500/35 text-rose-300 font-semibold">
+                              Com Parcela Vencida
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-[#F5C451]/12 border border-[#F5C451]/35 text-[#F5C451] font-semibold">
+                              Em Aberto
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-base font-bold text-white truncate">
+                          {contract.customerName}
+                        </p>
+                        {contract.customerPhone && (
+                          <p className="text-xs font-mono text-slate-400">
+                            {contract.customerPhone}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-4">
+                        <div className="grid grid-cols-3 gap-3 text-right font-mono tabular-nums">
+                          <div className="bg-[#050506] border border-[#F5C451]/45 rounded-lg px-3 py-1.5">
+                            <p className="text-[10px] font-sans text-slate-400 uppercase">
+                              Valor Completo
+                            </p>
+                            <p className="text-sm font-bold text-[#F5C451]">
+                              {formatBRL(contract.contractTotal)}
+                            </p>
                           </div>
-                        </td>
+                          <div className="bg-[#050506] border border-[#D4AF37]/20 rounded-lg px-3 py-1.5">
+                            <p className="text-[10px] font-sans text-slate-400 uppercase">
+                              Pago
+                            </p>
+                            <p className="text-sm font-bold text-emerald-400">
+                              {formatBRL(contract.paidTotal)}
+                            </p>
+                          </div>
+                          <div className="bg-[#050506] border border-[#D4AF37]/20 rounded-lg px-3 py-1.5">
+                            <p className="text-[10px] font-sans text-slate-400 uppercase">
+                              Restante
+                            </p>
+                            <p className="text-sm font-bold text-amber-300">
+                              {formatBRL(contract.remainingTotal)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {!contract.isFullyPaid && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              markContractRemainingPaid(
+                                contract.openItems,
+                                contract.customerName,
+                                contract.saleNumber
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Quitar Restante ({formatBRL(contract.remainingTotal)})</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {contract.linkedOrder &&
+                      contract.linkedOrder.totalAmount > contract.contractTotal && (
+                        <div className="px-5 py-2 bg-[#F5C451]/[0.07] border-b border-[#F5C451]/25 text-xs font-mono text-amber-200 flex flex-wrap gap-4 tabular-nums">
+                          <span>
+                            Valor total da {contract.linkedOrder.orderNumber}:{' '}
+                            <strong className="text-white">
+                              {formatBRL(contract.linkedOrder.totalAmount)}
+                            </strong>
+                          </span>
+                          <span>
+                            Entrada abatida:{' '}
+                            <strong className="text-white">
+                              {formatBRL(contract.linkedOrder.totalAmount - contract.contractTotal)}
+                            </strong>
+                          </span>
+                          <span>
+                            Financiado no carnê:{' '}
+                            <strong className="text-[#F5C451]">
+                              {formatBRL(contract.contractTotal)}
+                            </strong>
+                          </span>
+                        </div>
+                      )}
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="tech-thead border-b border-[#D4AF37]/20 text-slate-400">
+                          <tr>
+                            <th className="text-left font-medium px-4 py-2">Parcela</th>
+                            <th className="text-left font-medium px-4 py-2">Vencimento</th>
+                            <th className="text-right font-medium px-4 py-2">Valor da Parcela</th>
+                            <th className="text-left font-medium px-4 py-2">Situação</th>
+                            <th className="text-right font-medium px-4 py-2">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          {contract.installments.map((inst) => {
+                            const isOverdue = inst.status !== 'pago' && inst.dueDate < today;
+                            return (
+                              <tr key={inst.id} className="hover:bg-white/[0.04]">
+                                <td className="px-4 py-2.5 font-mono font-bold text-white tabular-nums">
+                                  {inst.installmentNumber}/{inst.totalInstallments}
+                                </td>
+                                <td className="px-4 py-2.5 font-mono text-slate-300 tabular-nums">
+                                  {formatDateBR(inst.dueDate)}
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono font-semibold text-white tabular-nums">
+                                  {formatBRL(inst.amount)}
+                                </td>
+                                <td className="px-4 py-2.5 font-semibold">
+                                  {inst.status === 'pago' ? (
+                                    <span className="text-emerald-400">
+                                      Pago em {formatDateBR(inst.paidDate)}
+                                    </span>
+                                  ) : isOverdue ? (
+                                    <span className="text-rose-400">Vencida</span>
+                                  ) : (
+                                    <span className="text-[#F5C451]">Em aberto</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 text-right">
+                                  <div className="inline-flex items-center gap-2">
+                                    {inst.status !== 'pago' && inst.customerPhone && (
+                                      <a
+                                        href={buildWhatsAppHref(
+                                          inst.customerPhone,
+                                          `Olá, ${inst.customerName.split(' ')[0]}! Lembrete da parcela ${inst.installmentNumber}/${inst.totalInstallments} (${formatBRL(inst.amount)}) do carnê completo de ${formatBRL(contract.contractTotal)} com vencimento em ${formatDateBR(inst.dueDate)} na ${shop.name}.`
+                                        )}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded hover:bg-emerald-500/20"
+                                      >
+                                        <MessageCircle className="w-3.5 h-3.5" />
+                                        <span>Cobrar</span>
+                                      </a>
+                                    )}
+                                    {inst.status !== 'pago' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => markInstallmentPaid(inst)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold tech-btn-gold rounded cursor-pointer"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        <span>Dar Baixa</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden">
+              {filteredCrediarioInstallments.length === 0 ? (
+                <div className="p-10 text-center text-sm text-slate-400">
+                  Nenhuma parcela de crediário ou carnê encontrada.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
+                      <tr>
+                        <th className="text-left font-medium px-4 py-2.5">Venda / Parcela</th>
+                        <th className="text-left font-medium px-4 py-2.5">Cliente</th>
+                        <th className="text-left font-medium px-4 py-2.5">Vencimento</th>
+                        <th className="text-right font-medium px-4 py-2.5">Parcela</th>
+                        <th className="text-right font-medium px-4 py-2.5">Valor Completo</th>
+                        <th className="text-left font-medium px-4 py-2.5">Situação</th>
+                        <th className="text-right font-medium px-4 py-2.5">Ações</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {filteredCrediarioInstallments.map((inst) => {
+                        const isOverdue = inst.status !== 'pago' && inst.dueDate < today;
+                        const contract = crediarioContracts.find((c) => c.saleId === inst.saleId);
+                        const fullVal = contract?.contractTotal ?? inst.amount * inst.totalInstallments;
+                        return (
+                          <tr key={inst.id} className="hover:bg-white/[0.04]">
+                            <td className="px-4 py-3 font-mono text-xs font-bold text-[#F5C451] tabular-nums">
+                              {inst.saleNumber} · {inst.installmentNumber}/{inst.totalInstallments}
+                            </td>
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-white">{inst.customerName}</p>
+                              <p className="text-xs font-mono text-slate-400">{inst.customerPhone}</p>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-300 tabular-nums">
+                              {formatDateBR(inst.dueDate)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-white tabular-nums">
+                              {formatBRL(inst.amount)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                              <p className="font-bold text-[#F5C451]">{formatBRL(fullVal)}</p>
+                              {contract && (
+                                <p className="text-[11px] text-slate-400">
+                                  Resta {formatBRL(contract.remainingTotal)}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs font-semibold">
+                              {inst.status === 'pago' ? (
+                                <span className="text-emerald-400">
+                                  Pago em {formatDateBR(inst.paidDate)}
+                                </span>
+                              ) : isOverdue ? (
+                                <span className="text-rose-400">Vencida</span>
+                              ) : (
+                                <span className="text-[#F5C451]">Em aberto</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-2">
+                                {inst.status !== 'pago' && inst.customerPhone && (
+                                  <a
+                                    href={buildWhatsAppHref(
+                                      inst.customerPhone,
+                                      `Olá, ${inst.customerName.split(' ')[0]}! Lembrete da parcela ${inst.installmentNumber}/${inst.totalInstallments} (${formatBRL(inst.amount)}) do carnê completo de ${formatBRL(fullVal)} com vencimento em ${formatDateBR(inst.dueDate)} na ${shop.name}.`
+                                    )}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded hover:bg-emerald-500/20"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    <span>Cobrar</span>
+                                  </a>
+                                )}
+                                {inst.status !== 'pago' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => markInstallmentPaid(inst)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold tech-btn-gold rounded cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>Dar Baixa</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -3264,26 +3860,26 @@ export const PosFinanceView: React.FC<Props> = ({
       {subTab === 'pagar' && (
         <div className="space-y-4 ideal-pop">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="tech-surface border border-slate-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs text-slate-500">Total a pagar em aberto</p>
-              <p className="font-mono text-xl font-bold text-[#090B0E] tabular-nums">
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-400">Total a pagar em aberto</p>
+              <p className="font-mono text-xl font-bold text-white tabular-nums">
                 {formatBRL(payableSummary.openTotal)}
               </p>
-              <p className="text-xs text-rose-600 font-medium">
+              <p className="text-xs text-rose-400 font-medium">
                 {payableSummary.overdueCount} vencida(s)
               </p>
             </div>
-            <div className="tech-surface border border-slate-200 rounded-xl p-4 space-y-1">
-              <p className="text-xs text-slate-500">Total pago acumulado</p>
-              <p className="font-mono text-xl font-bold text-emerald-700 tabular-nums">
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-400">Total pago acumulado</p>
+              <p className="font-mono text-xl font-bold text-emerald-400 tabular-nums">
                 {formatBRL(payableSummary.paidTotal)}
               </p>
-              <p className="text-xs text-slate-500">Fornecedores, laboratórios e fixas</p>
+              <p className="text-xs text-slate-400">Fornecedores, laboratórios e fixas</p>
             </div>
-            <div className="tech-surface border border-slate-200 rounded-xl p-4 flex items-center justify-between">
+            <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 flex items-center justify-between">
               <div className="space-y-1">
-                <p className="text-xs font-semibold text-[#090B0E]">Novo Compromisso</p>
-                <p className="text-xs text-slate-500">Armações, blocos/lentes ou aluguel</p>
+                <p className="text-xs font-semibold text-white">Novo Compromisso</p>
+                <p className="text-xs text-slate-400">Armações, blocos/lentes ou aluguel</p>
               </div>
               <button
                 type="button"
@@ -3296,7 +3892,7 @@ export const PosFinanceView: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg w-fit">
+          <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg w-fit">
             {[
               { id: 'all', label: 'Todas' },
               { id: 'aberto', label: 'Em aberto' },
@@ -3308,8 +3904,8 @@ export const PosFinanceView: React.FC<Props> = ({
                 onClick={() => setPayStatusFilter(st.id as 'all' | 'aberto' | 'pago')}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
                   payStatusFilter === st.id
-                    ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'tech-nav-active font-semibold'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {st.label}
@@ -3317,16 +3913,16 @@ export const PosFinanceView: React.FC<Props> = ({
             ))}
           </div>
 
-          <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden">
+          <div className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden">
             {scopedPayables.length === 0 ? (
-              <div className="p-10 text-center space-y-2 text-sm text-slate-500">
-                <Wallet className="w-7 h-7 text-slate-400 mx-auto" />
+              <div className="p-10 text-center space-y-2 text-sm text-slate-400">
+                <Wallet className="w-7 h-7 text-slate-500 mx-auto" />
                 <p>Nenhuma conta a pagar cadastrada neste filtro.</p>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
+                  <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                     <tr>
                       <th className="text-left font-medium px-4 py-2.5">Descrição / Categoria</th>
                       <th className="text-left font-medium px-4 py-2.5">Fornecedor / Lab</th>
@@ -3336,33 +3932,33 @@ export const PosFinanceView: React.FC<Props> = ({
                       <th className="text-right font-medium px-4 py-2.5">Ações</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-white/10">
                     {scopedPayables.map((bill) => {
                       const overdue = bill.status !== 'pago' && bill.dueDate < today;
                       return (
-                        <tr key={bill.id} className="hover:bg-slate-50">
+                        <tr key={bill.id} className="hover:bg-white/[0.04]">
                           <td className="px-4 py-3">
-                            <p className="font-medium text-slate-900">{bill.description}</p>
-                            <p className="text-xs text-slate-500">
+                            <p className="font-medium text-white">{bill.description}</p>
+                            <p className="text-xs text-slate-400">
                               {PAYABLE_CATEGORY_LABELS[bill.category]}
                             </p>
                           </td>
-                          <td className="px-4 py-3 text-xs text-slate-700">{bill.supplierName}</td>
-                          <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums">
+                          <td className="px-4 py-3 text-xs text-slate-300">{bill.supplierName}</td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-300 tabular-nums">
                             {formatDateBR(bill.dueDate)}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-[#090B0E] tabular-nums">
+                          <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-white tabular-nums">
                             {formatBRL(bill.amount)}
                           </td>
                           <td className="px-4 py-3 text-xs font-semibold">
                             {bill.status === 'pago' ? (
-                              <span className="text-emerald-700">
+                              <span className="text-emerald-400">
                                 Pago {bill.paidDate ? `em ${formatDateBR(bill.paidDate)}` : ''}
                               </span>
                             ) : overdue ? (
-                              <span className="text-rose-600">Vencida</span>
+                              <span className="text-rose-400">Vencida</span>
                             ) : (
-                              <span className="text-amber-700">Em aberto</span>
+                              <span className="text-[#F5C451]">Em aberto</span>
                             )}
                           </td>
                           <td className="px-4 py-3 text-right">
@@ -3379,7 +3975,7 @@ export const PosFinanceView: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => deletePayableBill(bill)}
-                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
                                 title="Excluir lançamento"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -3402,15 +3998,15 @@ export const PosFinanceView: React.FC<Props> = ({
         <div className="space-y-4 ideal-pop">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-600" />
-              <p className="text-xs text-slate-600">
+              <ShieldAlert className="w-4 h-4 text-[#F5C451]" />
+              <p className="text-xs text-slate-300">
                 Rastreabilidade automática de alterações de preço, descontos acima do teto, cancelamentos de O.S. e estornos.
               </p>
             </div>
             <select
               value={auditFilterAction}
               onChange={(e) => setAuditFilterAction(e.target.value as 'all' | AuditActionType)}
-              className="px-3 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+              className="px-3 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
             >
               <option value="all">Todos os eventos ({auditLogs.length})</option>
               {Object.entries(AUDIT_ACTION_LABELS).map(([k, label]) => (
@@ -3421,15 +4017,15 @@ export const PosFinanceView: React.FC<Props> = ({
             </select>
           </div>
 
-          <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden">
+          <div className="tech-surface border border-[#D4AF37]/20 rounded-xl overflow-hidden">
             {scopedAuditLogs.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
+              <div className="p-10 text-center text-sm text-slate-400">
                 Nenhum evento crítico registrado nesta loja até o momento.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
+                  <thead className="tech-thead border-b border-[#D4AF37]/20 text-xs text-slate-400">
                     <tr>
                       <th className="text-left font-medium px-4 py-2.5">Data / Hora</th>
                       <th className="text-left font-medium px-4 py-2.5">Evento</th>
@@ -3438,22 +4034,22 @@ export const PosFinanceView: React.FC<Props> = ({
                       <th className="text-left font-medium px-4 py-2.5">Detalhes</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-white/10">
                     {scopedAuditLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-mono text-xs text-slate-500 whitespace-nowrap">
+                      <tr key={log.id} className="hover:bg-white/[0.04]">
+                        <td className="px-4 py-3 font-mono text-xs text-slate-400 whitespace-nowrap">
                           {log.createdAtISO}
                         </td>
-                        <td className="px-4 py-3 text-xs font-semibold text-[#090B0E]">
+                        <td className="px-4 py-3 text-xs font-semibold text-[#F5C451]">
                           {AUDIT_ACTION_LABELS[log.action] || log.action}
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-700">
+                        <td className="px-4 py-3 text-xs text-slate-300">
                           {log.actorName} ({log.actorRole})
                         </td>
-                        <td className="px-4 py-3 text-xs font-mono text-[#090B0E]">
+                        <td className="px-4 py-3 text-xs font-mono text-white">
                           {log.targetType}: {log.targetLabel}
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{log.details}</td>
+                        <td className="px-4 py-3 text-xs text-slate-400">{log.details}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -3466,21 +4062,21 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* Modal Abrir Caixa */}
       {showOpenRegisterModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface border border-slate-200 rounded-xl max-w-sm w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface border border-[#D4AF37]/25 rounded-xl max-w-sm w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">Abertura de Caixa</h3>
+              <h3 className="font-display text-lg font-bold text-white">Abertura de Caixa</h3>
               <button
                 type="button"
                 onClick={() => setShowOpenRegisterModal(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleOpenRegisterSubmit} className="space-y-3">
+            <form onSubmit={handleOpenRegisterSubmit} noValidate className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Fundo de troco inicial (R$) *
                 </label>
                 <input
@@ -3490,14 +4086,14 @@ export const PosFinanceView: React.FC<Props> = ({
                   required
                   value={openingBalanceInput}
                   onChange={(e) => setOpeningBalanceInput(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowOpenRegisterModal(false)}
-                  className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -3516,19 +4112,19 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* Modal Fechar Caixa */}
       {showCloseRegisterModal && openCashRegister && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface border border-[#D4AF37]/25 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">Fechamento de Caixa</h3>
+              <h3 className="font-display text-lg font-bold text-white">Fechamento de Caixa</h3>
               <button
                 type="button"
                 onClick={() => setShowCloseRegisterModal(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1 font-mono tabular-nums">
+            <div className="tech-inset border border-[#D4AF37]/20 rounded-lg p-3 text-xs text-slate-300 space-y-1 font-mono tabular-nums">
               <div className="flex justify-between">
                 <span>Fundo inicial:</span>
                 <span>{formatBRL(openCashRegister.openingBalance)}</span>
@@ -3541,16 +4137,16 @@ export const PosFinanceView: React.FC<Props> = ({
                 <span>Pix / Cartões / Outros:</span>
                 <span>{formatBRL(openCashRegister.pixCardTotal)}</span>
               </div>
-              <div className="flex justify-between font-bold text-[#090B0E] border-t border-slate-200 pt-1">
+              <div className="flex justify-between font-bold text-[#F5C451] border-t border-[#D4AF37]/20 pt-1">
                 <span>Esperado em Dinheiro na Gaveta:</span>
                 <span>
                   {formatBRL(openCashRegister.openingBalance + openCashRegister.cashSalesTotal)}
                 </span>
               </div>
             </div>
-            <form onSubmit={handleCloseRegisterSubmit} className="space-y-3">
+            <form onSubmit={handleCloseRegisterSubmit} noValidate className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Dinheiro conferido na gaveta (R$) *
                 </label>
                 <input
@@ -3560,11 +4156,11 @@ export const PosFinanceView: React.FC<Props> = ({
                   required
                   value={countedBalanceInput}
                   onChange={(e) => setCountedBalanceInput(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Observações do fechamento
                 </label>
                 <input
@@ -3573,14 +4169,14 @@ export const PosFinanceView: React.FC<Props> = ({
                   value={registerCloseNotes}
                   onChange={(e) => setRegisterCloseNotes(e.target.value)}
                   placeholder="Ex.: Sangria efetuada ou troco conferido"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowCloseRegisterModal(false)}
-                  className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -3599,21 +4195,21 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* Modal Nova Conta a Pagar */}
       {showPayableModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface border border-[#D4AF37]/25 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">Nova Conta a Pagar</h3>
+              <h3 className="font-display text-lg font-bold text-white">Nova Conta a Pagar</h3>
               <button
                 type="button"
                 onClick={() => setShowPayableModal(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSavePayable} className="space-y-3">
+            <form onSubmit={handleSavePayable} noValidate className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Descrição *
                 </label>
                 <input
@@ -3623,12 +4219,12 @@ export const PosFinanceView: React.FC<Props> = ({
                   value={pDesc}
                   onChange={(e) => setPDesc(e.target.value)}
                   placeholder="Ex.: Fatura Laboratório Lentes / Aluguel"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Fornecedor / Lab *
                   </label>
                   <input
@@ -3638,17 +4234,17 @@ export const PosFinanceView: React.FC<Props> = ({
                     value={pSupplier}
                     onChange={(e) => setPSupplier(e.target.value)}
                     placeholder="Ex.: Lab Hoya / Safilo"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Categoria
                   </label>
                   <select
                     value={pCategory}
                     onChange={(e) => setPCategory(e.target.value as PayableCategory)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {Object.entries(PAYABLE_CATEGORY_LABELS).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -3660,7 +4256,7 @@ export const PosFinanceView: React.FC<Props> = ({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Vencimento *
                   </label>
                   <input
@@ -3668,11 +4264,11 @@ export const PosFinanceView: React.FC<Props> = ({
                     required
                     value={pDueDate}
                     onChange={(e) => setPDueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Valor (R$) *
                   </label>
                   <input
@@ -3682,12 +4278,12 @@ export const PosFinanceView: React.FC<Props> = ({
                     required
                     value={pAmount}
                     onChange={(e) => setPAmount(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Observações
                 </label>
                 <input
@@ -3695,14 +4291,14 @@ export const PosFinanceView: React.FC<Props> = ({
                   maxLength={300}
                   value={pNotes}
                   onChange={(e) => setPNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowPayableModal(false)}
-                  className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -3721,24 +4317,24 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* Modal Cadastro / Edição de Funcionário */}
       {showStaffModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 {editingStaff ? 'Editar Funcionário e Comissão' : 'Novo Funcionário'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowStaffModal(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveStaff} className="space-y-3">
+            <form onSubmit={handleSaveStaff} noValidate className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Nome do colaborador *
                 </label>
                 <input
@@ -3748,19 +4344,19 @@ export const PosFinanceView: React.FC<Props> = ({
                   value={sName}
                   onChange={(e) => setSName(e.target.value)}
                   placeholder="Ex.: Mariana Souza"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Cargo / Função
                   </label>
                   <select
                     value={sRole}
                     onChange={(e) => setSRole(e.target.value as StaffRole)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {Object.entries(ROLE_LABELS).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -3771,7 +4367,7 @@ export const PosFinanceView: React.FC<Props> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Comissão padrão (%)
                   </label>
                   <input
@@ -3782,19 +4378,19 @@ export const PosFinanceView: React.FC<Props> = ({
                     required
                     value={sCommRate}
                     onChange={(e) => setSCommRate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Unidade
                 </label>
                 <select
                   value={sStoreId}
                   onChange={(e) => setSStoreId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                 >
                   {stores.map((st) => (
                     <option key={st.id} value={st.id}>
@@ -3804,12 +4400,12 @@ export const PosFinanceView: React.FC<Props> = ({
                 </select>
               </div>
 
-              <label className="flex items-center gap-2 pt-1 text-xs text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2 pt-1 text-xs text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={sActive}
                   onChange={(e) => setSActive(e.target.checked)}
-                  className="rounded border-slate-300 bg-white accent-amber-600"
+                  className="rounded border-white/20 bg-[#050506] accent-[#F5C451]"
                 />
                 <span>Colaborador ativo no PDV</span>
               </label>
@@ -3818,7 +4414,7 @@ export const PosFinanceView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowStaffModal(false)}
-                  className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -3837,16 +4433,16 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* Modal Comprovante de Venda */}
       {receiptSale && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between no-print">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 Comprovante — {receiptSale.saleNumber}
               </h3>
               <button
                 type="button"
                 onClick={() => setReceiptSale(null)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3856,7 +4452,7 @@ export const PosFinanceView: React.FC<Props> = ({
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                 <div className="flex items-center gap-2.5">
                   {!logoError ? (
-                    <div className="w-11 h-11 rounded-lg bg-[#FFD000] border border-[#EAB308]/70 shrink-0 flex items-center justify-center overflow-hidden">
+                    <div className="w-11 h-11 rounded-lg bg-[#F5C451] border border-[#EAB308]/70 shrink-0 flex items-center justify-center overflow-hidden">
                       <img
                         src={BRAND_LOGO_URL}
                         alt={shop.name}
@@ -3892,9 +4488,19 @@ export const PosFinanceView: React.FC<Props> = ({
                   <p className="text-slate-700">
                     Pagamento: {PAYMENT_LABELS[receiptSale.paymentMethod]}
                     {receiptSale.installmentsCount > 1
-                      ? ` em ${receiptSale.installmentsCount}x`
+                      ? ` em ${receiptSale.installmentsCount}x de ${formatBRL(receiptSale.totalAmount / receiptSale.installmentsCount)}`
                       : ''}
                   </p>
+                  {receiptSale.serviceOrderId && (() => {
+                    const origOS = orders.find((o) => o.id === receiptSale.serviceOrderId);
+                    if (!origOS || origOS.totalAmount <= receiptSale.totalAmount) return null;
+                    return (
+                      <p className="text-[11px] font-mono text-slate-600">
+                        Valor completo {origOS.orderNumber}: {formatBRL(origOS.totalAmount)} · Entrada anterior:{' '}
+                        {formatBRL(origOS.totalAmount - receiptSale.totalAmount)}
+                      </p>
+                    );
+                  })()}
                 </div>
                 <QrCodeSvg
                   value={`IDEAL:${receiptSale.saleNumber}|TOT:${receiptSale.totalAmount.toFixed(2)}`}
@@ -3902,7 +4508,7 @@ export const PosFinanceView: React.FC<Props> = ({
                 />
               </div>
               <p className="font-mono font-bold text-sm text-slate-900 pt-2 border-t border-slate-200">
-                Total: {formatBRL(receiptSale.totalAmount)}
+                Valor Completo ({PAYMENT_LABELS[receiptSale.paymentMethod]}): {formatBRL(receiptSale.totalAmount)}
               </p>
               {receiptSale.fiscalStatus !== 'emitida' && (
                 <p className="text-[11px] text-slate-500 pt-1">
@@ -3915,7 +4521,7 @@ export const PosFinanceView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setReceiptSale(null)}
-                className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer"
               >
                 Fechar
               </button>
@@ -3934,7 +4540,7 @@ export const PosFinanceView: React.FC<Props> = ({
 
       {/* Modal O.S. Completa */}
       {showFullOSModal && (
-        <div className="fixed inset-0 z-50 bg-[#090B0E]/60 backdrop-blur-md overflow-y-auto p-4 sm:p-6 lg:p-8 no-print">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md overflow-y-auto p-4 sm:p-6 lg:p-8 no-print">
           <div className="max-w-6xl mx-auto">
             <NewOrderWorkbench
               uid={uid}
@@ -3946,6 +4552,7 @@ export const PosFinanceView: React.FC<Props> = ({
               prescriptions={prescriptions}
               products={products}
               ordersCount={orders.length}
+              existingOrderNumbers={orders.map((o) => o.orderNumber)}
               activeStoreId={activeStoreId}
               initialCustomer={selectedCustomerObj}
               initialPrescription={selectedCustomerRxList[0] || null}

@@ -34,11 +34,35 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+export function getFriendlyFirestoreError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    if (auth.currentUser && auth.currentUser.emailVerified === false) {
+      return 'Sua conta precisa estar com o e-mail verificado para salvar dados.';
+    }
+    return 'Sem permissão no banco de dados para esta operação. Verifique se você está conectado na conta correta.';
+  }
+  if (lower.includes('unauthenticated')) {
+    return 'Sessão expirada. Faça login novamente com sua conta Google.';
+  }
+  if (lower.includes('offline') || lower.includes('unavailable') || lower.includes('network')) {
+    return 'Sem conexão com o servidor. Verifique sua internet e tente novamente.';
+  }
+  if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+    return 'Limite diário de gravações do banco atingido. Tente novamente mais tarde.';
+  }
+  if (lower.includes('invalid-argument') || lower.includes('failed-precondition')) {
+    return 'Dados inválidos ou inconsistentes para gravação. Revise os campos preenchidos.';
+  }
+  return `Erro ao salvar no banco de dados: ${raw}`;
+}
+
+export function logFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
+): FirestoreErrorInfo {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -57,6 +81,15 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo = logFirestoreError(error, operationType, path);
   throw new Error(JSON.stringify(errInfo));
 }
 

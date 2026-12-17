@@ -8,13 +8,13 @@
 
 @layer base {
   html {
-    color-scheme: light;
+    color-scheme: dark;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #f6f7f9;
-    color: #0f172a;
+    background-color: #030304;
+    color: #f5f2eb;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -26,7 +26,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #d97706;
+    outline: 2px solid #f5c451;
     outline-offset: 2px;
   }
 
@@ -34,12 +34,18 @@
   input[type="datetime-local"]::-webkit-calendar-picker-indicator,
   input[type="time"]::-webkit-calendar-picker-indicator {
     cursor: pointer;
-    opacity: 0.7;
+    opacity: 0.82;
+    filter: invert(0.88) sepia(0.45) saturate(2.2) hue-rotate(6deg) brightness(1.06);
+  }
+
+  option {
+    background-color: #0b0a09;
+    color: #f5f2eb;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(15, 23, 42, 0.22) #f1f5f9;
+    scrollbar-color: rgba(212, 175, 55, 0.32) #050506;
   }
 
   *::-webkit-scrollbar {
@@ -48,16 +54,16 @@
   }
 
   *::-webkit-scrollbar-track {
-    background: #f1f5f9;
+    background: #050506;
   }
 
   *::-webkit-scrollbar-thumb {
-    background: rgba(15, 23, 42, 0.22);
+    background: rgba(212, 175, 55, 0.3);
     border-radius: 9999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: rgba(217, 119, 6, 0.55);
+    background: rgba(245, 196, 81, 0.72);
   }
 }
 
@@ -121,8 +127,11 @@
 
 .ideal-card-pop:hover {
   transform: translateY(-1px);
-  border-color: rgba(217, 119, 6, 0.42);
-  box-shadow: 0 10px 24px -14px rgba(9, 11, 14, 0.16);
+  border-color: rgba(245, 196, 81, 0.56);
+  box-shadow:
+    0 16px 30px -14px rgba(0, 0, 0, 0.94),
+    0 0 0 1px rgba(245, 196, 81, 0.22),
+    0 0 22px -10px rgba(212, 175, 55, 0.35);
 }
 
 .ideal-pill-pop {
@@ -149,58 +158,101 @@
   }
 }
 
-/* Superfícies SaaS claras harmonizadas com o vídeo de abertura Obsidian + Gold */
+/* Tema Preto Piano & Dourado Reluzente (Obsidian Black + Metallic Gold) */
 .tech-canvas {
-  background-color: #f6f7f9;
-  background-image: radial-gradient(
-    ellipse 80% 45% at 50% -10%,
-    rgba(255, 208, 0, 0.08),
-    transparent 70%
-  );
+  background-color: #030304;
+  background-image:
+    radial-gradient(ellipse 75% 42% at 50% -8%, rgba(245, 196, 81, 0.095), transparent 68%),
+    radial-gradient(ellipse 52% 38% at 92% 100%, rgba(212, 175, 55, 0.06), transparent 62%),
+    linear-gradient(to right, rgba(212, 175, 55, 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(212, 175, 55, 0.028) 1px, transparent 1px),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.013) 0px,
+      rgba(255, 255, 255, 0.013) 1px,
+      transparent 1px,
+      transparent 6px
+    );
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px, 12px 12px;
 }
 
 .tech-surface {
-  background-color: #ffffff;
-  box-shadow: 0 1px 2px 0 rgba(9, 11, 14, 0.05);
+  background-color: #0b0a09;
+  background-image:
+    linear-gradient(180deg, rgba(245, 196, 81, 0.055) 0%, rgba(255, 255, 255, 0.012) 38%, rgba(0, 0, 0, 0.28) 100%),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 232, 163, 0.011) 0px,
+      rgba(255, 232, 163, 0.011) 1px,
+      transparent 1px,
+      transparent 5px
+    );
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 232, 163, 0.16),
+    0 14px 32px -18px rgba(0, 0, 0, 0.94);
 }
 
 .tech-inset {
-  background-color: #f8fafc;
+  background-color: #050506;
+  background-image:
+    repeating-linear-gradient(
+      135deg,
+      rgba(212, 175, 55, 0.016) 0px,
+      rgba(212, 175, 55, 0.016) 1px,
+      transparent 1px,
+      transparent 5px
+    );
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.78);
 }
 
 .tech-dot-matrix {
-  background-color: #f8fafc;
+  background-color: #050506;
   background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.12) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-  background-size: 28px 28px;
+    radial-gradient(rgba(245, 196, 81, 0.18) 1px, transparent 1px),
+    linear-gradient(to right, rgba(212, 175, 55, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(212, 175, 55, 0.032) 1px, transparent 1px);
+  background-size: 28px 28px, 28px 28px, 28px 28px;
 }
 
-/* Sidebar Obsidian (#090B0E -> #060709) combinando exatamente com o vídeo de abertura */
 .tech-sidebar {
-  background-color: #090b0e;
+  background-color: #050506;
   background-image:
-    radial-gradient(circle at 22% 0%, rgba(255, 208, 0, 0.11), transparent 44%),
-    linear-gradient(180deg, #0d1015 0%, #07080b 100%);
-  box-shadow: inset -1px 0 0 0 rgba(255, 255, 255, 0.08);
+    radial-gradient(circle at 24% 0%, rgba(245, 196, 81, 0.15), transparent 46%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(212, 175, 55, 0.018) 0px,
+      rgba(212, 175, 55, 0.018) 1px,
+      transparent 1px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, #090806 0%, #030304 100%);
+  box-shadow: inset -1px 0 0 0 rgba(212, 175, 55, 0.22);
 }
 
-/* Top bar branca limpa com linha hairline */
 .tech-header {
-  background-color: rgba(255, 255, 255, 0.94);
-  box-shadow: inset 0 -1px 0 0 rgba(226, 232, 240, 0.95);
+  background-color: rgba(7, 6, 5, 0.92);
+  background-image: linear-gradient(
+    90deg,
+    rgba(245, 196, 81, 0.06) 0%,
+    rgba(255, 232, 163, 0.022) 50%,
+    transparent 100%
+  );
+  box-shadow: inset 0 -1px 0 0 rgba(212, 175, 55, 0.24);
 }
 
 .tech-thead {
-  background-color: #f8fafc;
+  background-color: #070605;
+  background-image: linear-gradient(180deg, rgba(245, 196, 81, 0.05) 0%, transparent 100%);
 }
 
-/* Botão primário Optical Gold (#FFD000) com contraste alto em Obsidian (#090B0E) */
+/* Botão primário e aba ativa em Dourado Reluzente Metálico com alto contraste em Preto Piano (#050506) */
 .tech-btn-gold {
-  background-image: linear-gradient(135deg, #ffe042 0%, #ffd000 55%, #eab308 100%);
-  border: 1px solid #d4a600;
-  color: #090b0e !important;
-  box-shadow: 0 4px 12px -4px rgba(202, 138, 4, 0.42);
+  background-image: linear-gradient(135deg, #fff1a8 0%, #f5c451 34%, #d4af37 68%, #fbe082 100%);
+  border: 1px solid #d4af37;
+  color: #050506 !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 224, 0.72),
+    0 8px 20px -6px rgba(245, 196, 81, 0.46);
   transition:
     transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 160ms ease,
@@ -208,17 +260,47 @@
 }
 
 .tech-btn-gold:hover:not(:disabled) {
-  background-image: linear-gradient(135deg, #ffe766 0%, #ffd61f 55%, #f59e0b 100%);
+  background-image: linear-gradient(135deg, #fff6c4 0%, #fad165 38%, #e2b93b 72%, #fff0a0 100%);
   transform: translateY(-1px);
-  box-shadow: 0 8px 18px -6px rgba(202, 138, 4, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 240, 0.82),
+    0 12px 26px -6px rgba(245, 196, 81, 0.62);
 }
 
 .tech-btn-gold:active:not(:disabled) {
   transform: scale(0.985);
 }
 
+.tech-nav-active {
+  background-image: linear-gradient(135deg, #fff0a0 0%, #f5c451 42%, #d4af37 100%);
+  color: #050506 !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 224, 0.65),
+    0 6px 16px -6px rgba(245, 196, 81, 0.5);
+}
+
+.gold-rim {
+  border-color: rgba(212, 175, 55, 0.34);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 236, 170, 0.2),
+    0 12px 28px -18px rgba(212, 175, 55, 0.28);
+}
+
+.gold-foil-text {
+  background-image: linear-gradient(135deg, #fff3b0 0%, #f5c451 46%, #d4af37 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 .tech-bar-pattern {
-  background-image: none;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 232, 163, 0.08) 0px,
+    rgba(255, 232, 163, 0.08) 3px,
+    transparent 3px,
+    transparent 7px
+  );
 }
 
 .tech-reticle {
@@ -226,6 +308,9 @@
 }
 
 @media print {
+  html {
+    color-scheme: light !important;
+  }
   .no-print {
     display: none !important;
   }

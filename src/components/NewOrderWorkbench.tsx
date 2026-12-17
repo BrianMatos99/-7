@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -10,8 +10,8 @@ import {
   ShoppingCart,
   UserPlus,
 } from 'lucide-react';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { OpticalRxDiagram } from './OpticalRxDiagram';
 import { RxCompactGrid, RxEyeValues } from './RxStepperFields';
@@ -71,6 +71,7 @@ interface Props {
   prescriptions: Prescription[];
   products: Product[];
   ordersCount: number;
+  existingOrderNumbers?: string[];
   activeStoreId: string;
   initialCustomer?: Customer | null;
   initialPrescription?: Prescription | null;
@@ -98,6 +99,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   prescriptions,
   products,
   ordersCount,
+  existingOrderNumbers = [],
   activeStoreId,
   initialCustomer,
   initialPrescription,
@@ -113,6 +115,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   const [lastCreatedOrder, setLastCreatedOrder] = useState<ServiceOrder | null>(null);
   const sendToPOSAfterSaveRef = useRef(false);
   const submitLockRef = useRef(false);
+  const userToggledCustomerModeRef = useRef(false);
+  const hasAutoInitCustomerModeRef = useRef(false);
   const defaultStoreId =
     activeStoreId === 'all' ? stores[0]?.id || 'store_matriz' : activeStoreId;
   const sellers = staff.filter(
@@ -134,6 +138,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   const [qPhone, setQPhone] = useState('');
   const [qBirth, setQBirth] = useState('');
   const [qConvenio, setQConvenio] = useState('');
+  const [inlinePhone, setInlinePhone] = useState('');
+  const [inlineBirth, setInlineBirth] = useState('');
 
   // Receita Ótica (OD/OE) — obrigatória exceto Óculos Solar sem Grau (Regra Crítica #1)
   const [includePrescription, setIncludePrescription] = useState(true);
@@ -234,7 +240,67 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   const netTotalNum = Math.max(0, totalNum - discountNum);
   const depositNum = Math.max(0, Number(depositAmount) || 0);
   const balanceNum = Math.max(0, netTotalNum - depositNum);
+  const financedBase = depositNum > 0 ? balanceNum : netTotalNum;
   const computedExpiryISO = addDaysToISO(examDate, 365);
+
+  useEffect(() => {
+    setStoreId(defaultStoreId);
+  }, [defaultStoreId]);
+
+  useEffect(() => {
+    if (!sellerId && sellers.length > 0) {
+      setSellerId(sellers[0].id);
+    }
+  }, [sellerId, sellers]);
+
+  useEffect(() => {
+    if (initialCustomer) {
+      hasAutoInitCustomerModeRef.current = true;
+      setCustomerMode('existing');
+      setCustomerId(initialCustomer.id);
+    }
+  }, [initialCustomer]);
+
+  useEffect(() => {
+    if (customers.length === 0) return;
+
+    if (
+      !userToggledCustomerModeRef.current &&
+      !hasAutoInitCustomerModeRef.current &&
+      customerMode === 'quick' &&
+      !qName.trim() &&
+      !qPhone.trim() &&
+      !qBirth.trim()
+    ) {
+      hasAutoInitCustomerModeRef.current = true;
+      setCustomerMode('existing');
+      if (!customerId) {
+        setCustomerId(customers[0].id);
+      }
+      return;
+    }
+
+    hasAutoInitCustomerModeRef.current = true;
+    if (customerMode === 'existing' && !customerId) {
+      setCustomerId(customers[0].id);
+    }
+  }, [customers, customerMode, customerId, qName, qPhone, qBirth]);
+
+  useEffect(() => {
+    if (selectedCustomer) {
+      setInlinePhone(selectedCustomer.phone || '');
+      setInlineBirth(selectedCustomer.birthDate || '');
+    } else {
+      setInlinePhone('');
+      setInlineBirth('');
+    }
+  }, [selectedCustomer]);
+
+  useEffect(() => {
+    if (initialPrescription) {
+      setSelectedRxId(initialPrescription.id);
+    }
+  }, [initialPrescription]);
 
   const operatorRole = activeOperator?.role || selectedSeller?.role || 'vendedor';
   const discountCheck = validateDiscountByRole({
@@ -362,26 +428,37 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     if (field === 'altura') setOeAltura(val);
   };
 
+  const failValidation = (msg: string) => {
+    setError(msg);
+    notify(msg, 'error');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitLockRef.current) return;
     setError('');
 
+    const resolvedStoreId =
+      storeId && storeId !== 'all' ? storeId : stores[0]?.id || 'store_matriz';
+
     let resolvedCustomerId = customerId;
     let resolvedCustomerName = '';
     let resolvedCustomerPhone = '';
+    let existingCustomerObj: Customer | undefined;
+    let existingCustomerNeedsUpdate = false;
+    let existingCustomerFinalBirth = '';
 
     if (customerMode === 'quick') {
       if (!qName.trim()) {
-        setError('Informe o nome completo do cliente.');
+        failValidation('Informe o nome completo do cliente.');
         return;
       }
       if (!isValidWhatsAppPhone(qPhone)) {
-        setError('Informe um WhatsApp válido com DDD (mínimo 10 dígitos).');
+        failValidation('Informe um WhatsApp válido com DDD (mínimo 10 dígitos).');
         return;
       }
       if (!qBirth.trim()) {
-        setError(
+        failValidation(
           'A data de nascimento do cliente é obrigatória (para alertas de aniversário).'
         );
         return;
@@ -392,24 +469,36 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     } else {
       const found = customers.find((c) => c.id === customerId);
       if (!found) {
-        setError('Selecione um cliente ou cadastre um novo.');
+        failValidation('Selecione um cliente ou cadastre um novo.');
         return;
       }
-      if (!isValidWhatsAppPhone(found.phone) || !found.birthDate?.trim()) {
-        setError(
-          `Complete WhatsApp e data de nascimento de "${found.name}" na aba Clientes antes de salvar a OS.`
+      existingCustomerObj = found;
+      const finalPhone = (inlinePhone || found.phone || '').trim();
+      const finalBirth = (inlineBirth || found.birthDate || '').trim();
+      if (!isValidWhatsAppPhone(finalPhone) || !finalBirth) {
+        failValidation(
+          `Complete WhatsApp com DDD e data de nascimento de "${found.name}" para salvar a OS.`
         );
         return;
       }
+      existingCustomerNeedsUpdate =
+        finalPhone !== (found.phone || '').trim() ||
+        finalBirth !== (found.birthDate || '').trim();
+      existingCustomerFinalBirth = finalBirth;
       resolvedCustomerId = found.id;
-      resolvedCustomerName = found.name;
-      resolvedCustomerPhone = found.phone;
+      resolvedCustomerName = (found.name || 'Cliente').trim().slice(0, 100) || 'Cliente';
+      resolvedCustomerPhone = finalPhone.slice(0, 24);
     }
 
     let hasValidRx = false;
+    const matchedSavedRx =
+      selectedRxId !== 'new'
+        ? prescriptions.find((p) => p.id === selectedRxId)
+        : undefined;
+
     if (!isSolarNoRx) {
-      if (selectedRxId !== 'new') {
-        hasValidRx = Boolean(prescriptions.find((p) => p.id === selectedRxId));
+      if (matchedSavedRx) {
+        hasValidRx = true;
       } else {
         const parsedRx = prescriptionSchema.safeParse({
           examDate,
@@ -422,7 +511,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         });
         if (!parsedRx.success) {
           setIncludePrescription(true);
-          setError(parsedRx.error.issues[0]?.message || 'Verifique os campos da receita.');
+          failValidation(parsedRx.error.issues[0]?.message || 'Verifique os campos da receita.');
           return;
         }
         hasValidRx = true;
@@ -441,17 +530,21 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     });
 
     if (!businessCheck.success) {
-      setError(businessCheck.error.issues[0]?.message || 'Revise os campos obrigatórios da O.S.');
+      failValidation(
+        businessCheck.error.issues[0]?.message || 'Revise os campos obrigatórios da O.S.'
+      );
       return;
     }
 
     if (discountNum > totalNum) {
-      setError('O desconto não pode ser maior que o valor total da O.S.');
+      failValidation('O desconto não pode ser maior que o valor total da O.S.');
       return;
     }
 
     if (!discountCheck.ok) {
-      setError(discountCheck.reason || 'Desconto acima do limite permitido para este perfil.');
+      failValidation(
+        discountCheck.reason || 'Desconto acima do limite permitido para este perfil.'
+      );
       return;
     }
 
@@ -461,7 +554,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       selectedFrameProduct.category !== 'servico' &&
       getAvailableProductQty(selectedFrameProduct) <= 0
     ) {
-      setError(
+      failValidation(
         `A armação "${selectedFrameProduct.name}" não possui saldo disponível para reserva (Disponível: ${getAvailableProductQty(selectedFrameProduct)} un.).`
       );
       return;
@@ -481,7 +574,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           birthDate: qBirth.slice(0, 12),
           email: '',
           convenio: qConvenio.trim().slice(0, 60),
-          storeId,
+          storeId: resolvedStoreId,
           allergies: '',
           preferences: '',
           notes: '',
@@ -491,14 +584,16 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         });
       }
 
-      let resolvedRxId = selectedRxId === 'new' ? '' : selectedRxId;
+      let resolvedRxId = matchedSavedRx ? matchedSavedRx.id : '';
       let rxSummary = isSolarNoRx ? 'Óculos Solar sem Grau' : '';
+      let createdNewRxForExisting = false;
 
       if (!isSolarNoRx && includePrescription) {
         rxSummary =
           `OD ${odEsf} ${odCil} ${odEixo} | OE ${oeEsf} ${oeCil} ${oeEixo}`.trim();
-        if (selectedRxId === 'new' || customerMode === 'quick') {
+        if (!matchedSavedRx || customerMode === 'quick') {
           resolvedRxId = makeSafeId('rx');
+          createdNewRxForExisting = customerMode === 'existing';
           batch.set(doc(db, 'shops', shop.id, 'prescriptions', resolvedRxId), {
             ownerId: uid,
             customerId: resolvedCustomerId,
@@ -529,13 +624,6 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-
-          if (customerMode === 'existing') {
-            batch.update(doc(db, 'shops', shop.id, 'customers', resolvedCustomerId), {
-              lastExamDate: examDate.slice(0, 12),
-              updatedAt: serverTimestamp(),
-            });
-          }
         }
       }
 
@@ -544,8 +632,21 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         !isCustomerFrame &&
         Boolean(selectedFrameProduct) &&
         selectedFrameProduct!.category !== 'servico';
+      const canBatchReserveFrame =
+        shouldReserveFrame &&
+        Boolean(
+          selectedFrameProduct?.ownerId === uid &&
+            selectedFrameProduct?.createdAt &&
+            selectedFrameProduct?.barcode &&
+            selectedFrameProduct?.sku &&
+            selectedFrameProduct?.storeId &&
+            typeof selectedFrameProduct?.costPrice === 'number' &&
+            typeof selectedFrameProduct?.salePrice === 'number' &&
+            typeof selectedFrameProduct?.stockQty === 'number' &&
+            typeof selectedFrameProduct?.minStock === 'number'
+        );
 
-      if (shouldReserveFrame && selectedFrameProduct) {
+      if (canBatchReserveFrame && selectedFrameProduct) {
         batch.update(doc(db, 'shops', shop.id, 'products', selectedFrameProduct.id), {
           reservedQty: (selectedFrameProduct.reservedQty || 0) + 1,
           updatedAt: serverTimestamp(),
@@ -553,11 +654,15 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       }
 
       const osId = makeSafeId('os');
-      const orderNumber = `OS-${1001 + ordersCount + 1}`;
+      const maxOsNumber = existingOrderNumbers.reduce(
+        (max, num) => Math.max(max, parseInt(num.replace(/\D/g, ''), 10) || 0),
+        1001 + ordersCount
+      );
+      const orderNumber = `OS-${maxOsNumber + 1}`;
       const osPayload = {
         ownerId: uid,
         orderNumber,
-        storeId,
+        storeId: resolvedStoreId,
         customerId: resolvedCustomerId,
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
@@ -586,7 +691,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         }),
         totalAmount: netTotalNum,
         discountAmount: discountNum,
-        discountPercent: discountCheck.percent,
+        discountPercent: Math.min(100, Math.max(0, discountCheck.percent || 0)),
         depositAmount: depositNum,
         paymentMethod,
         installmentsCount:
@@ -594,7 +699,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           paymentMethod === 'crediario' ||
           paymentMethod === 'link_pagamento' ||
           paymentMethod === 'boleto'
-            ? installmentsCount
+            ? Math.max(1, Math.min(36, Math.round(installmentsCount) || 1))
             : 1,
         paymentRecorded: false,
         stockDeducted: false,
@@ -608,13 +713,42 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       batch.set(doc(db, 'shops', shop.id, 'serviceOrders', osId), osPayload);
       await batch.commit();
 
+      // Atualizações secundárias não bloqueantes para que registros legados nunca impeçam salvar a O.S.
+      if (
+        customerMode === 'existing' &&
+        existingCustomerObj &&
+        (createdNewRxForExisting || existingCustomerNeedsUpdate)
+      ) {
+        const custPatch: Record<string, unknown> = {
+          updatedAt: serverTimestamp(),
+        };
+        if (createdNewRxForExisting) {
+          custPatch.lastExamDate = examDate.slice(0, 12);
+        }
+        if (existingCustomerNeedsUpdate) {
+          custPatch.phone = resolvedCustomerPhone;
+          custPatch.birthDate = existingCustomerFinalBirth.slice(0, 12);
+        }
+        updateDoc(
+          doc(db, 'shops', shop.id, 'customers', resolvedCustomerId),
+          custPatch
+        ).catch(() => undefined);
+      }
+
+      if (shouldReserveFrame && !canBatchReserveFrame && selectedFrameProduct) {
+        updateDoc(doc(db, 'shops', shop.id, 'products', selectedFrameProduct.id), {
+          reservedQty: (selectedFrameProduct.reservedQty || 0) + 1,
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
+
       if (managerOverride && discountCheck.percent > discountCheck.maxAllowedPercent) {
         await onLogAudit?.({
           action: 'desconto_acima_limite',
           targetType: 'serviceOrder',
           targetLabel: orderNumber,
           details: `Desconto de ${discountCheck.percent.toFixed(1)}% (${formatBRL(discountNum)}) liberado acima do teto de ${discountCheck.maxAllowedPercent}% (${operatorRole}) para ${resolvedCustomerName}.`,
-          storeId,
+          storeId: resolvedStoreId,
         });
       }
 
@@ -650,11 +784,17 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         setInstallmentsCount(1);
         setOrderNotes('');
         setStatus('orcamento');
+        if (typeof window !== 'undefined') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       }
       onCreated(createdOrder);
     } catch (err) {
       sendToPOSAfterSaveRef.current = false;
-      handleFirestoreError(err, OperationType.WRITE, `shops/${shop.id}/serviceOrders`);
+      const friendly = getFriendlyFirestoreError(err);
+      setError(friendly);
+      notify(friendly, 'error');
+      logFirestoreError(err, OperationType.WRITE, `shops/${shop.id}/serviceOrders`);
     } finally {
       submitLockRef.current = false;
       setSaving(false);
@@ -662,10 +802,10 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   };
 
   const inputClass =
-    'w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500';
+    'w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]';
 
   return (
-    <form onSubmit={handleSubmit} className="max-w-5xl mx-auto space-y-5 ideal-pop">
+    <form noValidate onSubmit={handleSubmit} className="max-w-5xl mx-auto space-y-5 ideal-pop">
       {/* Cabeçalho minimalista */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
@@ -673,13 +813,13 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-[#090B0E] hover:border-amber-500 cursor-pointer"
+              className="p-2 rounded-lg tech-surface border border-[#D4AF37]/25 text-slate-300 hover:text-[#F5C451] hover:border-[#F5C451]/60 cursor-pointer"
               aria-label="Voltar para lista de OS"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <h1 className="font-display text-lg sm:text-xl font-bold uppercase tracking-wide text-[#090B0E] truncate">
+          <h1 className="font-display text-lg sm:text-xl font-bold uppercase tracking-wide text-white truncate">
             {isHomeView ? 'Vendas / Novo Orçamento & OS' : 'Nova Ordem de Serviço'}
           </h1>
         </div>
@@ -689,9 +829,9 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             <button
               type="button"
               onClick={onOpenPOS}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:text-[#090B0E] border border-slate-200 rounded-lg hover:border-amber-500 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 tech-surface hover:text-white border border-[#D4AF37]/25 rounded-lg hover:border-[#F5C451]/60 cursor-pointer whitespace-nowrap"
             >
-              <ShoppingCart className="w-3.5 h-3.5 text-amber-700" />
+              <ShoppingCart className="w-3.5 h-3.5 text-[#F5C451]" />
               <span>Abrir Caixa</span>
             </button>
           )}
@@ -699,9 +839,9 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       </div>
 
       {lastCreatedOrder && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ideal-pop">
-          <p className="text-emerald-800">
-            <strong className="font-mono text-emerald-950">{lastCreatedOrder.orderNumber}</strong> salva —{' '}
+        <div className="bg-emerald-500/12 border border-emerald-500/35 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ideal-pop">
+          <p className="text-emerald-300">
+            <strong className="font-mono text-white">{lastCreatedOrder.orderNumber}</strong> salva —{' '}
             {lastCreatedOrder.customerName} ({formatBRL(lastCreatedOrder.totalAmount)})
           </p>
           <div className="flex items-center gap-3">
@@ -709,7 +849,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => onSendCreatedToPOS(lastCreatedOrder)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#F5C451] hover:underline cursor-pointer whitespace-nowrap"
               >
                 <span>Receber no Caixa</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -718,7 +858,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="text-xs text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap"
+              className="text-xs text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
             >
               Ver pedidos
             </button>
@@ -729,7 +869,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       {error && (
         <div
           role="alert"
-          className="bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-lg px-4 py-2.5"
+          className="bg-rose-500/12 border border-rose-500/35 text-rose-200 text-sm rounded-lg px-4 py-2.5"
         >
           {error}
         </div>
@@ -737,30 +877,49 @@ export const NewOrderWorkbench: React.FC<Props> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Coluna Esquerda: Cliente, Produto/Lente e Grau opcional */}
-        <div className="lg:col-span-8 tech-surface border border-slate-200 rounded-xl divide-y divide-slate-200">
+        <div className="lg:col-span-8 tech-surface border border-[#D4AF37]/20 rounded-xl divide-y divide-white/10">
           {/* 1. Cliente */}
           <section className="p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#090B0E]">Cliente</h2>
-              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
+              <h2 className="text-sm font-semibold text-white">Cliente</h2>
+              <div className="inline-flex items-center gap-1 p-0.5 tech-inset border border-[#D4AF37]/20 rounded-lg">
                 <button
                   type="button"
-                  onClick={() => setCustomerMode('existing')}
+                  onClick={() => {
+                    userToggledCustomerModeRef.current = true;
+                    setCustomerMode('existing');
+                  }}
                   className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     customerMode === 'existing'
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Cadastrado
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCustomerMode('quick')}
+                  onClick={() => {
+                    userToggledCustomerModeRef.current = true;
+                    const term = customerSearch.trim();
+                    if (term) {
+                      const digits = term.replace(/\D/g, '');
+                      if (
+                        digits.length >= 8 &&
+                        digits.length === term.replace(/[\s()+-]/g, '').length &&
+                        !qPhone.trim()
+                      ) {
+                        setQPhone(term);
+                      } else if (!qName.trim() && !/^\d+$/.test(term)) {
+                        setQName(term);
+                      }
+                    }
+                    setCustomerMode('quick');
+                  }}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     customerMode === 'quick'
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <UserPlus className="w-3 h-3" />
@@ -836,23 +995,68 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   </div>
                 </div>
 
+                {filteredCustomers.length === 0 && customerSearch.trim() && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/30 text-xs text-slate-200">
+                    <span>
+                      Nenhum cliente encontrado para{' '}
+                      <strong className="text-white">&ldquo;{customerSearch.trim()}&rdquo;</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        userToggledCustomerModeRef.current = true;
+                        const term = customerSearch.trim();
+                        const digits = term.replace(/\D/g, '');
+                        if (
+                          digits.length >= 8 &&
+                          digits.length === term.replace(/[\s()+-]/g, '').length
+                        ) {
+                          setQPhone(term);
+                        } else {
+                          setQName(term);
+                        }
+                        setCustomerMode('quick');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md tech-btn-gold text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <UserPlus className="w-3 h-3" />
+                      <span>Cadastrar &ldquo;{customerSearch.trim()}&rdquo;</span>
+                    </button>
+                  </div>
+                )}
+
                 {selectedCustomer &&
                   (!selectedCustomer.birthDate ||
                     !isValidWhatsAppPhone(selectedCustomer.phone)) && (
-                    <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                      <span>
-                        Complete{' '}
-                        {!selectedCustomer.birthDate ? 'data de nascimento' : ''}
-                        {!selectedCustomer.birthDate &&
-                        !isValidWhatsAppPhone(selectedCustomer.phone)
-                          ? ' e '
-                          : ''}
-                        {!isValidWhatsAppPhone(selectedCustomer.phone)
-                          ? 'WhatsApp válido'
-                          : ''}{' '}
-                        na aba Clientes para salvar esta OS.
-                      </span>
+                    <div className="p-3 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/35 space-y-2.5 text-xs text-slate-200">
+                      <div className="flex items-center gap-2 font-medium text-[#F5C451]">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Complete os dados obrigatórios de {selectedCustomer.name} abaixo para salvar a O.S.:
+                        </span>
+                      </div>
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        {!isValidWhatsAppPhone(selectedCustomer.phone) && (
+                          <input
+                            type="text"
+                            maxLength={24}
+                            value={inlinePhone}
+                            onChange={(e) => setInlinePhone(e.target.value)}
+                            placeholder="WhatsApp com DDD *"
+                            aria-label="Completar WhatsApp do cliente"
+                            className={`${inputClass} font-mono`}
+                          />
+                        )}
+                        {!selectedCustomer.birthDate && (
+                          <input
+                            type="date"
+                            value={inlineBirth}
+                            onChange={(e) => setInlineBirth(e.target.value)}
+                            aria-label="Completar data de nascimento do cliente"
+                            className={inputClass}
+                          />
+                        )}
+                      </div>
                     </div>
                   )}
               </div>
@@ -923,15 +1127,15 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           {/* 2. Óculos (Armação e Lente) */}
           <section className="p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#090B0E]">Armação e Lente</h2>
-              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
+              <h2 className="text-sm font-semibold text-white">Armação e Lente</h2>
+              <div className="inline-flex items-center gap-1 p-0.5 tech-inset border border-[#D4AF37]/20 rounded-lg">
                 <button
                   type="button"
                   onClick={() => setIsCustomerFrame(false)}
                   className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     !isCustomerFrame
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Armação do Estoque
@@ -947,8 +1151,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   }}
                   className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     isCustomerFrame
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Armação do Cliente
@@ -961,7 +1165,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                 <div className="grid sm:grid-cols-2 gap-2.5">
                   <div className="flex gap-1.5">
                     <div className="relative flex-1">
-                      <ScanLine className="w-3.5 h-3.5 text-amber-700 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <ScanLine className="w-3.5 h-3.5 text-[#F5C451] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={frameBarcodeInput}
@@ -1008,14 +1212,14 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                 {selectedFrameProduct &&
                   selectedFrameProduct.category !== 'servico' &&
                   getAvailableProductQty(selectedFrameProduct) <= 0 && (
-                    <p className="text-[11px] text-rose-600 font-medium">
+                    <p className="text-[11px] text-rose-400 font-medium">
                       Atenção: armação sem saldo disponível para reserva ({selectedFrameProduct.reservedQty || 0} reservada(s)).
                     </p>
                   )}
               </>
             ) : (
-              <div className="p-3.5 rounded-lg bg-amber-50/70 border border-amber-200 space-y-2.5 ideal-pop">
-                <p className="text-xs font-semibold text-amber-900">
+              <div className="p-3.5 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/35 space-y-2.5 ideal-pop">
+                <p className="text-xs font-semibold text-[#F5C451]">
                   Checklist obrigatório de avarias pré-existentes (Armação do Cliente)
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -1028,8 +1232,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                         onClick={() => toggleDamageFlag(opt)}
                         className={`px-2.5 py-1 text-[11px] rounded-md border cursor-pointer ${
                           active
-                            ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-                            : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400'
+                            ? 'tech-nav-active border-[#EAB308] font-semibold'
+                            : 'bg-[#050506] text-slate-300 border-[#D4AF37]/25 hover:border-[#F5C451]/50'
                         }`}
                       >
                         {opt}
@@ -1049,7 +1253,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
 
             <div className="grid sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs text-slate-600 mb-1">
+                <label className="block text-xs text-slate-300 mb-1">
                   Armação / Produto *
                 </label>
                 <input
@@ -1071,7 +1275,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-xs text-slate-600 mb-1">
+                <label className="block text-xs text-slate-300 mb-1">
                   Lente / Serviço *
                 </label>
                 <input
@@ -1099,11 +1303,11 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             {/* Tratamentos da lente */}
             <div className="space-y-2 pt-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-600">Tratamentos da Lente:</span>
+                <span className="text-xs font-medium text-slate-300">Tratamentos da Lente:</span>
                 <button
                   type="button"
                   onClick={() => setShowLabDetails((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-amber-700 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-[#F5C451] cursor-pointer"
                 >
                   {showLabDetails ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -1126,8 +1330,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                       onClick={() => toggleTreatment(t)}
                       className={`px-2.5 py-1 text-xs rounded-md border cursor-pointer ${
                         active
-                          ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'tech-nav-active border-[#EAB308] font-semibold'
+                          : 'bg-[#050506] text-slate-300 border-[#D4AF37]/25 hover:border-white/30'
                       }`}
                     >
                       {t}
@@ -1139,16 +1343,16 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   value={extraTreatment}
                   onChange={(e) => setExtraTreatment(e.target.value)}
                   placeholder="Outro tratamento..."
-                  className="px-2.5 py-1 text-xs bg-white text-slate-900 border border-slate-300 rounded-md focus:outline-none focus:border-amber-500 min-w-[140px]"
+                  className="px-2.5 py-1 text-xs bg-[#050506] text-slate-100 border border-[#D4AF37]/25 placeholder:text-slate-500 rounded-md focus:outline-none focus:border-[#F5C451] min-w-[140px]"
                 />
               </div>
             </div>
 
             {showLabDetails && (
-              <div className="space-y-3 pt-2 border-t border-slate-200 ideal-pop">
+              <div className="space-y-3 pt-2 border-t border-[#D4AF37]/20 ideal-pop">
                 <div className="grid sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-xs text-slate-600 mb-1">Montagem</label>
+                    <label className="block text-xs text-slate-300 mb-1">Montagem</label>
                     <select
                       value={assemblyType}
                       onChange={(e) => {
@@ -1163,7 +1367,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-600 mb-1">Laboratório</label>
+                    <label className="block text-xs text-slate-300 mb-1">Laboratório</label>
                     <input
                       maxLength={80}
                       value={labName}
@@ -1172,7 +1376,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-600 mb-1">Código Lab</label>
+                    <label className="block text-xs text-slate-300 mb-1">Código Lab</label>
                     <input
                       maxLength={40}
                       value={labOrderCode}
@@ -1189,14 +1393,14 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           <section className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-[#090B0E]">
+                <h2 className="text-sm font-semibold text-white">
                   Receita / Grau (OD e OE)
                 </h2>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-400">
                   Obrigatória para óculos com grau · Dispensada apenas para solar sem grau
                 </p>
               </div>
-              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
+              <div className="inline-flex items-center gap-1 p-0.5 tech-inset border border-[#D4AF37]/20 rounded-lg">
                 <button
                   type="button"
                   onClick={() => {
@@ -1205,8 +1409,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   }}
                   className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     !isSolarNoRx
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Informar / Vincular Receita
@@ -1219,8 +1423,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   }}
                   className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     isSolarNoRx
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Óculos Solar sem Grau
@@ -1291,11 +1495,11 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   onCopyOdToOe={copyOdToOe}
                 />
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                   <button
                     type="button"
                     onClick={() => setShowAdvancedRx((v) => !v)}
-                    className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-amber-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-[#F5C451] cursor-pointer"
                   >
                     {showAdvancedRx ? (
                       <ChevronUp className="w-3.5 h-3.5" />
@@ -1310,12 +1514,12 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   </button>
                   <span>
                     Revisão anual:{' '}
-                    <strong className="font-mono text-slate-700">{formatDateBR(computedExpiryISO)}</strong>
+                    <strong className="font-mono text-slate-200">{formatDateBR(computedExpiryISO)}</strong>
                   </span>
                 </div>
 
                 {showAdvancedRx && (
-                  <div className="space-y-3 pt-2 border-t border-slate-200 ideal-pop">
+                  <div className="space-y-3 pt-2 border-t border-[#D4AF37]/20 ideal-pop">
                     <OpticalRxDiagram
                       od={{
                         esf: odEsf,
@@ -1383,12 +1587,12 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         </div>
 
         {/* Coluna Direita: Valor, Desconto c/ Trava, Entrega e Ação */}
-        <aside className="lg:col-span-4 tech-surface border border-slate-200 rounded-xl p-5 space-y-4 lg:sticky lg:top-20">
-          <h2 className="text-sm font-semibold text-[#090B0E]">Valor e Entrega</h2>
+        <aside className="lg:col-span-4 tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-4 lg:sticky lg:top-20">
+          <h2 className="text-sm font-semibold text-white">Valor e Entrega</h2>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-xs text-slate-600 mb-1">Subtotal (R$) *</label>
+              <label className="block text-xs text-slate-300 mb-1">Subtotal (R$) *</label>
               <input
                 type="number"
                 step="0.01"
@@ -1400,7 +1604,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-600 mb-1">
+              <label className="block text-xs text-slate-300 mb-1">
                 Desconto (R$) · Teto {ROLE_DISCOUNT_LIMITS[operatorRole]}%
               </label>
               <input
@@ -1418,8 +1622,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             <div
               className={`rounded-lg px-3 py-2 text-xs border ${
                 !discountCheck.ok
-                  ? 'bg-rose-50 border-rose-200 text-rose-800'
-                  : 'bg-slate-50 border-slate-200 text-slate-700'
+                  ? 'bg-rose-500/12 border-rose-500/35 text-rose-200'
+                  : 'tech-inset border-[#D4AF37]/20 text-slate-200'
               }`}
             >
               <div className="flex items-center justify-between font-mono tabular-nums">
@@ -1434,7 +1638,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                     type="checkbox"
                     checked={managerOverride}
                     onChange={(e) => setManagerOverride(e.target.checked)}
-                    className="mt-0.5 accent-[#090B0E]"
+                    className="mt-0.5 accent-[#F5C451]"
                   />
                   <span>
                     Autorização do Gerente (acima de {discountCheck.maxAllowedPercent}% — gera log de auditoria)
@@ -1445,7 +1649,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           )}
 
           <div>
-            <label className="block text-xs text-slate-600 mb-1">Entrada hoje (R$)</label>
+            <label className="block text-xs text-slate-300 mb-1">Entrada hoje (R$)</label>
             <input
               type="number"
               step="0.01"
@@ -1457,7 +1661,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs text-slate-600">Forma de pagamento</label>
+            <label className="block text-xs text-slate-300">Forma de pagamento</label>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
@@ -1489,8 +1693,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   }}
                   className={`px-2 py-1.5 text-[11px] rounded-lg border cursor-pointer truncate ${
                     paymentMethod === method
-                      ? 'bg-[#090B0E] border-[#090B0E] text-[#FFD000] font-semibold'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      ? 'tech-nav-active border-[#D4AF37] font-semibold'
+                      : 'bg-[#050506] border-[#D4AF37]/20 text-slate-300 hover:border-[#D4AF37]/45 hover:text-white'
                   }`}
                 >
                   {shortLabel}
@@ -1502,24 +1706,48 @@ export const NewOrderWorkbench: React.FC<Props> = ({
               paymentMethod === 'crediario' ||
               paymentMethod === 'link_pagamento' ||
               paymentMethod === 'boleto') && (
-              <select
-                value={installmentsCount}
-                onChange={(e) => setInstallmentsCount(Number(e.target.value))}
-                aria-label="Parcelas"
-                className={`${inputClass} font-mono`}
-              >
-                {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
-                  <option key={n} value={n}>
-                    {n}x de {formatBRL((netTotalNum > 0 ? netTotalNum : 0) / n)}
-                  </option>
-                ))}
-              </select>
+              <div className="space-y-2">
+                <select
+                  value={installmentsCount}
+                  onChange={(e) => setInstallmentsCount(Number(e.target.value))}
+                  aria-label="Parcelas"
+                  className={`${inputClass} font-mono`}
+                >
+                  {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                    <option key={n} value={n}>
+                      {n}x de {formatBRL(financedBase / n)} · Total {formatBRL(financedBase)}
+                    </option>
+                  ))}
+                </select>
+                <div className="rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/35 px-3 py-2 text-[11px] space-y-1 text-slate-200">
+                  <div className="flex items-center justify-between">
+                    <span>Valor completo da O.S.:</span>
+                    <strong className="font-mono text-white tabular-nums">
+                      {formatBRL(netTotalNum)}
+                    </strong>
+                  </div>
+                  {depositNum > 0 && (
+                    <div className="flex items-center justify-between text-emerald-300">
+                      <span>Entrada abatida:</span>
+                      <strong className="font-mono tabular-nums">-{formatBRL(depositNum)}</strong>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between border-t border-[#F5C451]/25 pt-1 text-white">
+                    <span>
+                      Total no {PAYMENT_LABELS[paymentMethod]} ({installmentsCount}x):
+                    </span>
+                    <strong className="font-mono text-[#F5C451] tabular-nums">
+                      {formatBRL(financedBase)}
+                    </strong>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-xs text-slate-600">Entrega prevista</label>
+              <label className="text-xs text-slate-300">Entrega prevista</label>
               <div className="flex items-center gap-2 text-[11px]">
                 {[
                   { label: 'Hoje', days: 0 },
@@ -1535,8 +1763,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                       onClick={() => setDueDate(iso)}
                       className={`cursor-pointer ${
                         dueDate === iso
-                          ? 'text-amber-700 font-semibold'
-                          : 'text-slate-500 hover:text-slate-900'
+                          ? 'text-[#F5C451] font-semibold'
+                          : 'text-slate-400 hover:text-white'
                       }`}
                     >
                       {d.label}
@@ -1556,7 +1784,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setShowOrderExtras((v) => !v)}
-            className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-amber-700 cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-[#F5C451] cursor-pointer"
           >
             {showOrderExtras ? (
               <ChevronUp className="w-3.5 h-3.5" />
@@ -1567,7 +1795,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           </button>
 
           {showOrderExtras && (
-            <div className="space-y-2.5 pt-2 border-t border-slate-200 ideal-pop">
+            <div className="space-y-2.5 pt-2 border-t border-[#D4AF37]/20 ideal-pop">
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as ServiceOrderStatus)}
@@ -1604,26 +1832,35 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             </div>
           )}
 
-          <div className="border-t border-slate-200 pt-3 space-y-1.5 text-sm">
-            <div className="flex justify-between text-xs text-slate-500">
-              <span>Valor líquido</span>
-              <span className="font-mono text-slate-900 font-semibold tabular-nums">
+          <div className="border-t border-[#D4AF37]/20 pt-3 space-y-1.5 text-sm">
+            <div className="flex justify-between text-xs text-slate-400">
+              <span>Valor completo (líquido)</span>
+              <span className="font-mono text-white font-semibold tabular-nums">
                 {formatBRL(netTotalNum)}
               </span>
             </div>
-            <div className="flex justify-between text-xs text-slate-500">
+            <div className="flex justify-between text-xs text-slate-400">
               <span>Entrada</span>
-              <span className="font-mono text-emerald-700 font-semibold tabular-nums">
+              <span className="font-mono text-emerald-400 font-semibold tabular-nums">
                 {formatBRL(depositNum)}
               </span>
             </div>
-            <div className="flex justify-between font-semibold text-[#090B0E]">
-              <span>Saldo na entrega</span>
-              <span className="font-mono text-amber-700 tabular-nums">
+            <div className="flex justify-between font-semibold text-white">
+              <span>{paymentMethod === 'crediario' ? 'Total no crediário' : 'Saldo restante'}</span>
+              <span className="font-mono text-[#F5C451] tabular-nums">
                 {formatBRL(balanceNum)}
               </span>
             </div>
           </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="bg-rose-500/12 border border-rose-500/35 text-rose-200 text-xs rounded-lg px-3 py-2"
+            >
+              {error}
+            </div>
+          )}
 
           <div className="space-y-2 pt-1">
             <button
@@ -1643,7 +1880,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                 onClick={() => {
                   sendToPOSAfterSaveRef.current = true;
                 }}
-                className="w-full py-2 bg-slate-50 border border-slate-200 hover:border-amber-500 text-slate-700 hover:text-[#090B0E] text-xs font-medium rounded-lg transition-colors cursor-pointer"
+                className="w-full py-2 bg-white/[0.04] border border-[#D4AF37]/25 hover:border-[#F5C451]/60 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition-colors cursor-pointer"
               >
                 Salvar e Receber no Caixa
               </button>

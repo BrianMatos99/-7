@@ -80,7 +80,7 @@ export const SystemIntroVideo: React.FC<Props> = ({
     <div
       role="presentation"
       aria-hidden={exiting}
-      className={`fixed inset-0 z-[100] w-screen h-[100dvh] overflow-hidden bg-[#101113] select-none transition-opacity duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`fixed inset-0 z-[100] w-screen h-[100dvh] overflow-hidden bg-[#030304] select-none transition-opacity duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
@@ -93,7 +93,7 @@ export const SystemIntroVideo: React.FC<Props> = ({
           preload="auto"
           onEnded={startTransition}
           onError={() => setVideoError(true)}
-          className={`w-full h-full portrait:object-contain landscape:object-cover bg-[#101113] transition-all duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`w-full h-full portrait:object-contain landscape:object-cover bg-[#030304] transition-all duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
             exiting ? 'scale-[1.06] blur-[5px] opacity-0' : 'scale-100 blur-0 opacity-100'
           }`}
         />
@@ -106,21 +106,21 @@ export const SystemIntroVideo: React.FC<Props> = ({
           <img
             src="/assets/aistudio/Gemini_Generated_Image_8fcb827af480ce7d_e362f12e.jpeg"
             alt="Ideal Ótica"
-            className="w-28 h-28 rounded-2xl object-cover shadow-lg border border-[#FFD000]/40"
+            className="w-28 h-28 rounded-2xl object-cover shadow-[0_0_30px_-6px_rgba(245,196,81,0.5)] border border-[#D4AF37]/60"
           />
           <div>
             <p className="font-display text-2xl font-bold text-white">
               Sistema Ideal Vision
             </p>
-            <p className="text-sm text-[#FFD000] mt-1">O ideal para sua visão.</p>
+            <p className="text-sm text-[#F5C451] mt-1">O ideal para sua visão.</p>
           </div>
         </div>
       )}
 
-      {/* Véu luminoso Optical Gold na transição de entrada para o sistema */}
+      {/* Véu luminoso Dourado Reluzente na transição de entrada para o sistema */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_48%,rgba(255,208,0,0.22)_0%,rgba(255,208,0,0.05)_42%,transparent_72%)] transition-all duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_48%,rgba(245,196,81,0.26)_0%,rgba(212,175,55,0.06)_42%,transparent_72%)] transition-all duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
           exiting ? 'opacity-100 scale-125' : 'opacity-0 scale-95'
         }`}
       />

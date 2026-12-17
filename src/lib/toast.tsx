@@ -51,27 +51,27 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           <div
             key={t.id}
             role="status"
-            className={`ideal-toast-pop pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium ${
+            className={`ideal-toast-pop pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl border shadow-2xl backdrop-blur-md text-xs sm:text-sm font-medium bg-[#0B0A09]/95 ${
               t.tone === 'error'
-                ? 'bg-white border-rose-200 text-rose-800'
+                ? 'border-rose-500/45 text-rose-200'
                 : t.tone === 'info'
-                ? 'bg-white border-amber-200 text-slate-800'
-                : 'bg-white border-emerald-200 text-slate-800'
+                ? 'border-[#D4AF37]/55 text-slate-100'
+                : 'border-emerald-500/45 text-slate-100'
             }`}
           >
             {t.tone === 'error' ? (
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
             ) : t.tone === 'info' ? (
-              <Info className="w-4 h-4 text-amber-600 shrink-0" />
+              <Info className="w-4 h-4 text-[#F5C451] shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             )}
             <span className="flex-1">{t.message}</span>
             <button
               type="button"
               onClick={() => dismiss(t.id)}
               aria-label="Fechar notificação"
-              className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer shrink-0"
+              className="p-1 text-slate-400 hover:text-white rounded cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>

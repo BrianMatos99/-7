@@ -23,7 +23,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import {
   CUSTOMER_DOC_STATUS_LABELS,
@@ -276,7 +276,8 @@ export const CustomerDossierPanel: React.FC<Props> = ({
       }
       setShowCustomerForm(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/customers`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/customers`);
     } finally {
       saveCustomerLockRef.current = false;
       setSavingCustomer(false);
@@ -332,7 +333,8 @@ export const CustomerDossierPanel: React.FC<Props> = ({
       setShowDocForm(false);
       notify('Documento arquivado no ficheiro do cliente!');
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.CREATE,
         `shops/${shop.id}/customerDocuments`
@@ -356,7 +358,8 @@ export const CustomerDossierPanel: React.FC<Props> = ({
       });
       notify(`Situação de "${item.title}" atualizada para ${CUSTOMER_DOC_STATUS_LABELS[next]}.`, 'info');
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.UPDATE,
         `shops/${shop.id}/customerDocuments/${item.id}`
@@ -369,7 +372,8 @@ export const CustomerDossierPanel: React.FC<Props> = ({
       await deleteDoc(doc(db, 'shops', shop.id, 'customerDocuments', item.id));
       notify(`Documento "${item.title}" removido do ficheiro.`, 'info');
     } catch (error) {
-      handleFirestoreError(
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(
         error,
         OperationType.DELETE,
         `shops/${shop.id}/customerDocuments/${item.id}`
@@ -380,7 +384,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
   const renderStatusIndicator = (status: CustomerDocumentStatus) => {
     if (status === 'valido') {
       return (
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
           <CheckCircle2 className="w-3.5 h-3.5" />
           <span>{CUSTOMER_DOC_STATUS_LABELS[status]}</span>
         </span>
@@ -388,14 +392,14 @@ export const CustomerDossierPanel: React.FC<Props> = ({
     }
     if (status === 'pendente') {
       return (
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#F5C451]">
           <Clock className="w-3.5 h-3.5" />
           <span>{CUSTOMER_DOC_STATUS_LABELS[status]}</span>
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700">
+      <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-400">
         <AlertTriangle className="w-3.5 h-3.5" />
         <span>{CUSTOMER_DOC_STATUS_LABELS[status]}</span>
       </span>
@@ -406,13 +410,13 @@ export const CustomerDossierPanel: React.FC<Props> = ({
     <div className="space-y-4">
       {/* Área de Seleção e Cadastro Rápido de Clientes (exibida no Início / PDV) */}
       {showCustomerSelectorAndForm && (
-        <div className="tech-surface tech-reticle border border-slate-200 rounded-xl p-5 space-y-4 ideal-pop">
+        <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl p-5 space-y-4 ideal-pop">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-base font-semibold text-[#090B0E]">
+              <h2 className="font-display text-base font-semibold text-white">
                 Cadastro de Clientes & Ficheiro de Documentos
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-400">
                 Busque ou cadastre o cliente para vincular à venda e acesse seus documentos e receitas.
               </p>
             </div>
@@ -421,9 +425,9 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => openEditCustomerForm(selectedCustomer)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap ideal-pill-pop"
                 >
-                  <Pencil className="w-3.5 h-3.5 text-amber-700" />
+                  <Pencil className="w-3.5 h-3.5 text-[#F5C451]" />
                   <span>Editar Cliente</span>
                 </button>
               )}
@@ -452,13 +456,13 @@ export const CustomerDossierPanel: React.FC<Props> = ({
           {/* Busca + Select sincronizado com o Fechamento da Venda */}
           <div className="grid sm:grid-cols-12 gap-2.5">
             <div className="relative sm:col-span-5">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={customerSearch}
                 onChange={(e) => setCustomerSearch(e.target.value)}
                 placeholder="Filtrar cliente por nome, telefone, CPF ou RG..."
-                className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                className="w-full pl-9 pr-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
               />
             </div>
 
@@ -466,7 +470,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
               value={selectedCustomerId}
               onChange={(e) => onSelectCustomerId(e.target.value)}
               aria-label="Selecionar cliente para ficha e venda"
-              className="sm:col-span-7 w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+              className="sm:col-span-7 w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
             >
               <option value="">Consumidor Balcão (sem ficha selecionada)</option>
               {filteredCustomers.map((c) => (
@@ -482,18 +486,19 @@ export const CustomerDossierPanel: React.FC<Props> = ({
           {showCustomerForm && (
             <form
               onSubmit={handleSaveCustomer}
-              className="tech-inset border border-amber-300 rounded-xl p-4 space-y-3 ideal-pop"
+              noValidate
+              className="tech-inset border border-[#F5C451]/35 rounded-xl p-4 space-y-3 ideal-pop"
             >
               <div className="flex items-center justify-between">
-                <p className="font-display text-sm font-semibold text-[#090B0E]">
+                <p className="font-display text-sm font-semibold text-white">
                   {editingCustomer ? `Editando: ${editingCustomer.name}` : 'Novo Cadastro de Cliente'}
                 </p>
-                <span className="text-xs text-slate-500">Campos com * são obrigatórios</span>
+                <span className="text-xs text-slate-400">Campos com * são obrigatórios</span>
               </div>
 
               <div className="grid sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Nome completo *
                   </label>
                   <input
@@ -503,11 +508,11 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     value={cName}
                     onChange={(e) => setCName(e.target.value)}
                     placeholder="Ex.: Ana Paula Ferreira"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     WhatsApp / Telefone *
                   </label>
                   <input
@@ -517,34 +522,34 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     value={cPhone}
                     onChange={(e) => setCPhone(e.target.value)}
                     placeholder="(00) 90000-0000"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">CPF</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">CPF</label>
                   <input
                     type="text"
                     maxLength={20}
                     value={cCpf}
                     onChange={(e) => setCCpf(e.target.value)}
                     placeholder="000.000.000-00"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">RG</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">RG</label>
                   <input
                     type="text"
                     maxLength={FIELD_LIMITS.rg}
                     value={cRg}
                     onChange={(e) => setCRg(e.target.value)}
                     placeholder="SSP / UF"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Data de nascimento *
                   </label>
                   <input
@@ -552,12 +557,12 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     required
                     value={cBirth}
                     onChange={(e) => setCBirth(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Endereço completo
                   </label>
                   <input
@@ -566,11 +571,11 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     value={cAddress}
                     onChange={(e) => setCAddress(e.target.value)}
                     placeholder="Rua, número, bairro e cidade"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Convênio / Parceria
                   </label>
                   <input
@@ -579,29 +584,29 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     value={cConvenio}
                     onChange={(e) => setCConvenio(e.target.value)}
                     placeholder="Particular / Empresa"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">E-mail</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">E-mail</label>
                   <input
                     type="email"
                     maxLength={100}
                     value={cEmail}
                     onChange={(e) => setCEmail(e.target.value)}
                     placeholder="cliente@email.com"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Unidade
                   </label>
                   <select
                     value={cStoreId}
                     onChange={(e) => setCStoreId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {stores.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -611,7 +616,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Alergias / Sensibilidades
                   </label>
                   <input
@@ -620,12 +625,12 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     value={cAllergies}
                     onChange={(e) => setCAllergies(e.target.value)}
                     placeholder="Ex.: Níquel, látex..."
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div className="sm:col-span-3 grid sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
                       Preferências de armação / lentes
                     </label>
                     <input
@@ -634,11 +639,11 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                       value={cPreferences}
                       onChange={(e) => setCPreferences(e.target.value)}
                       placeholder="Ex.: Titânio leve, filtro azul..."
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
                       Observações
                     </label>
                     <input
@@ -647,7 +652,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                       value={cNotes}
                       onChange={(e) => setCNotes(e.target.value)}
                       placeholder="Histórico ou observações gerais"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                   </div>
                 </div>
@@ -657,7 +662,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowCustomerForm(false)}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
+                  className="px-3.5 py-2 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer ideal-pill-pop"
                 >
                   Cancelar
                 </button>
@@ -678,28 +683,28 @@ export const CustomerDossierPanel: React.FC<Props> = ({
 
           {/* Resumo Cadastral + Ficheiro de Documentos do Cliente Selecionado */}
           {!selectedCustomer ? (
-            <div className="py-4 px-4 border border-dashed border-slate-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
+            <div className="py-4 px-4 border border-dashed border-[#D4AF37]/25 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 tech-inset">
               <div className="flex items-center gap-3">
-                <FolderOpen className="w-5 h-5 text-amber-700/75 shrink-0" />
-                <p className="text-xs text-slate-500">
-                  Selecione um cliente acima ou clique em <strong className="text-slate-900">Cadastrar Cliente</strong> para abrir o ficheiro de documentos e vincular o cadastro ao fechamento da venda.
+                <FolderOpen className="w-5 h-5 text-[#F5C451]/80 shrink-0" />
+                <p className="text-xs text-slate-400">
+                  Selecione um cliente acima ou clique em <strong className="text-white">Cadastrar Cliente</strong> para abrir o ficheiro de documentos e vincular o cadastro ao fechamento da venda.
                 </p>
               </div>
             </div>
           ) : (
-            <div className="border-t border-slate-200 pt-4 space-y-4 ideal-pop">
+            <div className="border-t border-[#D4AF37]/20 pt-4 space-y-4 ideal-pop">
               {/* Cabeçalho da Ficha Cadastral */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="font-display font-bold text-[#090B0E]">
+                    <span className="font-display font-bold text-white">
                       {selectedCustomer.name}
                     </span>
-                    <span className="text-xs font-mono font-semibold text-amber-700 tabular-nums">
+                    <span className="text-xs font-mono font-semibold text-[#F5C451] tabular-nums">
                       {selectedCustomer.phone}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
                     <span>{selectedCustomer.cpf ? `CPF ${selectedCustomer.cpf}` : 'CPF não informado'}</span>
                     {selectedCustomer.rg && (
                       <>
@@ -732,15 +737,15 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setShowPrintDossier(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap ideal-pill-pop"
                   >
-                    <Printer className="w-3.5 h-3.5 text-amber-700" />
+                    <Printer className="w-3.5 h-3.5 text-[#F5C451]" />
                     <span>Imprimir Ficha</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowDocForm((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{showDocForm ? 'Fechar Anexo' : 'Arquivar Documento'}</span>
@@ -749,14 +754,14 @@ export const CustomerDossierPanel: React.FC<Props> = ({
               </div>
 
               {/* Abas do Ficheiro: Documentos vs Receitas & Histórico */}
-              <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
+              <div className="flex items-center gap-1 p-1 tech-inset border border-[#D4AF37]/20 rounded-lg w-fit">
                 <button
                   type="button"
                   onClick={() => setDossierTab('documentos')}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
                     dossierTab === 'documentos'
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold shadow-xs'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Ficheiro de Documentos ({selectedDocs.length})
@@ -766,8 +771,8 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   onClick={() => setDossierTab('historico')}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
                     dossierTab === 'historico'
-                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'tech-nav-active font-semibold shadow-xs'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Receitas e Histórico ({selectedRx.length + selectedOrders.length + selectedSales.length})
@@ -779,11 +784,12 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   {showDocForm && (
                     <form
                       onSubmit={handleSaveDocument}
-                      className="tech-inset border border-slate-200 rounded-lg p-3.5 space-y-3 ideal-pop"
+                      noValidate
+                      className="tech-inset border border-[#D4AF37]/20 rounded-lg p-3.5 space-y-3 ideal-pop"
                     >
                       <div className="grid sm:grid-cols-3 gap-2.5">
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Título do documento / arquivo *
                           </label>
                           <input
@@ -793,17 +799,17 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                             value={docTitle}
                             onChange={(e) => setDocTitle(e.target.value)}
                             placeholder="Ex.: Receita Dr. Marcos, CNH Digital, Carnê Assinado"
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Categoria
                           </label>
                           <select
                             value={docType}
                             onChange={(e) => setDocType(e.target.value as CustomerDocumentType)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           >
                             {Object.entries(CUSTOMER_DOC_TYPE_LABELS).map(([k, label]) => (
                               <option key={k} value={k}>
@@ -814,7 +820,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Nº Documento / Protocolo
                           </label>
                           <input
@@ -823,39 +829,39 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                             value={docNumber}
                             onChange={(e) => setDocNumber(e.target.value)}
                             placeholder="Opcional"
-                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Data emissão
                           </label>
                           <input
                             type="date"
                             value={docIssueDate}
                             onChange={(e) => setDocIssueDate(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Validade
                           </label>
                           <input
                             type="date"
                             value={docExpiryDate}
                             onChange={(e) => setDocExpiryDate(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           />
                         </div>
 
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Selecionar arquivo (PDF / Imagem / Documento) ou informar nome
                           </label>
                           <div className="flex items-center gap-2">
-                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer shrink-0">
-                              <Paperclip className="w-3.5 h-3.5 text-amber-700" />
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer shrink-0">
+                              <Paperclip className="w-3.5 h-3.5 text-[#F5C451]" />
                               <span>Anexar arquivo</span>
                               <input
                                 type="file"
@@ -870,19 +876,19 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                               value={docFileName}
                               onChange={(e) => setDocFileName(e.target.value)}
                               placeholder="Nome do arquivo (ex.: receita_2026.pdf)"
-                              className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                              className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                             />
                           </div>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Situação
                           </label>
                           <select
                             value={docStatus}
                             onChange={(e) => setDocStatus(e.target.value as CustomerDocumentStatus)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           >
                             {Object.entries(CUSTOMER_DOC_STATUS_LABELS).map(([k, label]) => (
                               <option key={k} value={k}>
@@ -893,7 +899,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                         </div>
 
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Link externo (Drive / Nuvem, opcional)
                           </label>
                           <input
@@ -902,12 +908,12 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                             value={docFileUrl}
                             onChange={(e) => setDocFileUrl(e.target.value)}
                             placeholder="https://..."
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-slate-300 mb-1">
                             Observações
                           </label>
                           <input
@@ -916,7 +922,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                             value={docNotes}
                             onChange={(e) => setDocNotes(e.target.value)}
                             placeholder="Pasta física, gaveta ou detalhes"
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                           />
                         </div>
                       </div>
@@ -925,7 +931,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => setShowDocForm(false)}
-                          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                          className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer"
                         >
                           Cancelar
                         </button>
@@ -941,23 +947,23 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   )}
 
                   {selectedDocs.length === 0 ? (
-                    <div className="py-5 px-4 text-center border border-dashed border-slate-300 rounded-lg space-y-2">
-                      <FileArchive className="w-6 h-6 text-slate-400 mx-auto" />
-                      <p className="text-xs text-slate-500">
+                    <div className="py-5 px-4 text-center border border-dashed border-[#D4AF37]/25 rounded-lg space-y-2">
+                      <FileArchive className="w-6 h-6 text-slate-500 mx-auto" />
+                      <p className="text-xs text-slate-400">
                         Nenhum documento arquivado no ficheiro de {selectedCustomer.name}.
                       </p>
                       {!showDocForm && (
                         <button
                           type="button"
                           onClick={() => setShowDocForm(true)}
-                          className="text-xs font-semibold text-amber-700 hover:text-[#090B0E] cursor-pointer"
+                          className="text-xs font-semibold text-[#F5C451] hover:text-white cursor-pointer"
                         >
                           + Arquivar primeiro documento
                         </button>
                       )}
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
+                    <div className="divide-y divide-white/10 border border-[#D4AF37]/20 rounded-lg tech-inset">
                       {selectedDocs.map((item) => {
                         const previewHref =
                           sessionPreviews[item.id] ||
@@ -965,26 +971,26 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                         return (
                           <div
                             key={item.id}
-                            className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50 transition-colors"
+                            className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-white/[0.04] transition-colors"
                           >
                             <div className="min-w-0 space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <FileText className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                                <span className="text-sm font-medium text-slate-900 truncate">
+                                <FileText className="w-3.5 h-3.5 text-[#F5C451] shrink-0" />
+                                <span className="text-sm font-medium text-white truncate">
                                   {item.title}
                                 </span>
-                                <span className="text-xs text-slate-500">
+                                <span className="text-xs text-slate-400">
                                   · {CUSTOMER_DOC_TYPE_LABELS[item.docType]}
                                 </span>
                               </div>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
                                 {item.docNumber && (
-                                  <span className="font-mono text-slate-700">
+                                  <span className="font-mono text-slate-300">
                                     Nº {item.docNumber}
                                   </span>
                                 )}
                                 {item.fileName && (
-                                  <span className="font-mono text-slate-600">
+                                  <span className="font-mono text-slate-300">
                                     · {item.fileName}
                                   </span>
                                 )}
@@ -1007,7 +1013,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                                 type="button"
                                 onClick={() => cycleDocumentStatus(item)}
                                 title="Clique para alternar situação (Válido / Pendente / Vencido)"
-                                className="px-2 py-1 rounded bg-slate-50 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                                className="px-2 py-1 rounded bg-white/[0.04] border border-[#D4AF37]/20 hover:bg-white/[0.08] cursor-pointer"
                               >
                                 {renderStatusIndicator(item.status)}
                               </button>
@@ -1017,7 +1023,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                                   href={previewHref}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-300 rounded hover:bg-amber-100"
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded hover:bg-[#F5C451]/20"
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                   <span>Abrir</span>
@@ -1027,7 +1033,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteDocument(item)}
-                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
                                 aria-label={`Remover documento ${item.title}`}
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -1046,46 +1052,46 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   {selectedRx.length === 0 &&
                   selectedOrders.length === 0 &&
                   selectedSales.length === 0 ? (
-                    <p className="text-slate-500 py-5 text-center border border-dashed border-slate-300 rounded-lg">
+                    <p className="text-slate-400 py-5 text-center border border-dashed border-[#D4AF37]/25 rounded-lg">
                       Nenhuma receita, O.S. ou venda registrada para este cliente ainda.
                     </p>
                   ) : (
                     <div className="grid sm:grid-cols-2 gap-3">
-                      <div className="border border-slate-200 rounded-lg p-3 bg-slate-50 space-y-2">
-                        <p className="font-semibold text-[#090B0E]">
+                      <div className="border border-[#D4AF37]/20 rounded-lg p-3 tech-inset space-y-2">
+                        <p className="font-semibold text-white">
                           Receitas ({selectedRx.length})
                         </p>
                         {selectedRx.slice(0, 3).map((rx) => (
                           <div
                             key={rx.id}
-                            className="text-slate-500 border-t border-slate-200 pt-1.5 space-y-0.5"
+                            className="text-slate-400 border-t border-[#D4AF37]/20 pt-1.5 space-y-0.5"
                           >
-                            <p className="font-medium text-slate-800">
+                            <p className="font-medium text-slate-200">
                               {LENS_TYPE_LABELS[rx.lensType]} · {formatDateBR(rx.examDate)}
                             </p>
-                            <p className="font-mono text-[11px] text-amber-700 tabular-nums">
+                            <p className="font-mono text-[11px] text-[#F5C451] tabular-nums">
                               OD {rx.odEsf}/{rx.odCil} · OE {rx.oeEsf}/{rx.oeCil}
                             </p>
                           </div>
                         ))}
                       </div>
 
-                      <div className="border border-slate-200 rounded-lg p-3 bg-slate-50 space-y-2">
-                        <p className="font-semibold text-[#090B0E]">
+                      <div className="border border-[#D4AF37]/20 rounded-lg p-3 tech-inset space-y-2">
+                        <p className="font-semibold text-white">
                           Compras e O.S. ({selectedSales.length + selectedOrders.length})
                         </p>
                         {selectedSales.slice(0, 3).map((sale) => (
                           <div
                             key={sale.id}
-                            className="text-slate-500 border-t border-slate-200 pt-1.5 flex items-center justify-between gap-2"
+                            className="text-slate-400 border-t border-[#D4AF37]/20 pt-1.5 flex items-center justify-between gap-2"
                           >
                             <span className="truncate">
-                              <strong className="font-mono text-amber-700">
+                              <strong className="font-mono text-[#F5C451]">
                                 {sale.saleNumber}
                               </strong>{' '}
                               · {PAYMENT_LABELS[sale.paymentMethod]}
                             </span>
-                            <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
+                            <span className="font-mono font-semibold text-white tabular-nums shrink-0">
                               {formatBRL(sale.totalAmount)}
                             </span>
                           </div>
@@ -1093,15 +1099,15 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                         {selectedOrders.slice(0, 2).map((os) => (
                           <div
                             key={os.id}
-                            className="text-slate-500 border-t border-slate-200 pt-1.5 flex items-center justify-between gap-2"
+                            className="text-slate-400 border-t border-[#D4AF37]/20 pt-1.5 flex items-center justify-between gap-2"
                           >
                             <span className="truncate">
-                              <strong className="font-mono text-slate-800">
+                              <strong className="font-mono text-slate-200">
                                 {os.orderNumber}
                               </strong>{' '}
                               · {os.frameDescription}
                             </span>
-                            <span className="font-mono text-slate-700 tabular-nums shrink-0">
+                            <span className="font-mono text-slate-300 tabular-nums shrink-0">
                               {formatBRL(os.totalAmount)}
                             </span>
                           </div>
@@ -1118,24 +1124,24 @@ export const CustomerDossierPanel: React.FC<Props> = ({
 
       {/* Modo integrado dentro de CustomersView (somente Ficheiro de Documentos do cliente já selecionado) */}
       {!showCustomerSelectorAndForm && selectedCustomer && (
-        <div className="space-y-3 border-t border-slate-200 pt-5">
+        <div className="space-y-3 border-t border-[#D4AF37]/20 pt-5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-display text-sm font-semibold text-[#090B0E]">
+            <h3 className="font-display text-sm font-semibold text-white">
               Ficheiro de Documentos do Cliente ({selectedDocs.length})
             </h3>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowPrintDossier(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer whitespace-nowrap ideal-pill-pop"
               >
-                <Printer className="w-3.5 h-3.5 text-amber-700" />
+                <Printer className="w-3.5 h-3.5 text-[#F5C451]" />
                 <span>Imprimir Ficha</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowDocForm((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{showDocForm ? 'Fechar' : 'Arquivar Documento'}</span>
@@ -1146,11 +1152,12 @@ export const CustomerDossierPanel: React.FC<Props> = ({
           {showDocForm && (
             <form
               onSubmit={handleSaveDocument}
-              className="tech-inset border border-slate-200 rounded-lg p-3.5 space-y-3 ideal-pop"
+              noValidate
+              className="tech-inset border border-[#D4AF37]/20 rounded-lg p-3.5 space-y-3 ideal-pop"
             >
               <div className="grid sm:grid-cols-3 gap-2.5">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Título do documento *
                   </label>
                   <input
@@ -1160,17 +1167,17 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     value={docTitle}
                     onChange={(e) => setDocTitle(e.target.value)}
                     placeholder="Ex.: RG / CNH, Receita externa, Contrato de Crediário"
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Categoria
                   </label>
                   <select
                     value={docType}
                     onChange={(e) => setDocType(e.target.value as CustomerDocumentType)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {Object.entries(CUSTOMER_DOC_TYPE_LABELS).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -1180,7 +1187,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Nº / Protocolo
                   </label>
                   <input
@@ -1188,38 +1195,38 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     maxLength={FIELD_LIMITS.docNumber}
                     value={docNumber}
                     onChange={(e) => setDocNumber(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Emissão
                   </label>
                   <input
                     type="date"
                     value={docIssueDate}
                     onChange={(e) => setDocIssueDate(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Validade
                   </label>
                   <input
                     type="date"
                     value={docExpiryDate}
                     onChange={(e) => setDocExpiryDate(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Arquivo anexado
                   </label>
                   <div className="flex items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer shrink-0">
-                      <Paperclip className="w-3.5 h-3.5 text-amber-700" />
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer shrink-0">
+                      <Paperclip className="w-3.5 h-3.5 text-[#F5C451]" />
                       <span>Selecionar</span>
                       <input
                         type="file"
@@ -1234,18 +1241,18 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                       value={docFileName}
                       onChange={(e) => setDocFileName(e.target.value)}
                       placeholder="Nome do arquivo..."
-                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Situação
                   </label>
                   <select
                     value={docStatus}
                     onChange={(e) => setDocStatus(e.target.value as CustomerDocumentStatus)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   >
                     {Object.entries(CUSTOMER_DOC_STATUS_LABELS).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -1255,7 +1262,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                   </select>
                 </div>
                 <div className="sm:col-span-3">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Observações / Link externo
                   </label>
                   <input
@@ -1264,7 +1271,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                     value={docNotes}
                     onChange={(e) => setDocNotes(e.target.value)}
                     placeholder="Detalhes do arquivamento"
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                   />
                 </div>
               </div>
@@ -1272,7 +1279,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowDocForm(false)}
-                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1288,11 +1295,11 @@ export const CustomerDossierPanel: React.FC<Props> = ({
           )}
 
           {selectedDocs.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 border border-dashed border-slate-300 rounded-lg text-center">
+            <p className="text-xs text-slate-400 py-4 border border-dashed border-[#D4AF37]/25 rounded-lg text-center">
               Nenhum documento arquivado para este cliente.
             </p>
           ) : (
-            <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
+            <div className="divide-y divide-white/10 border border-[#D4AF37]/20 rounded-lg tech-inset">
               {selectedDocs.map((item) => {
                 const previewHref =
                   sessionPreviews[item.id] ||
@@ -1300,16 +1307,16 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                 return (
                   <div
                     key={item.id}
-                    className="p-3 flex items-center justify-between gap-3 hover:bg-slate-50"
+                    className="p-3 flex items-center justify-between gap-3 hover:bg-white/[0.04]"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 truncate">
+                      <p className="text-xs font-semibold text-white truncate">
                         {item.title}{' '}
-                        <span className="font-normal text-slate-500">
+                        <span className="font-normal text-slate-400">
                           · {CUSTOMER_DOC_TYPE_LABELS[item.docType]}
                         </span>
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-[11px] text-slate-400 truncate">
                         {item.docNumber ? `Nº ${item.docNumber} · ` : ''}
                         {item.fileName ? `${item.fileName} · ` : ''}
                         {item.issueDate ? `Emissão ${formatDateBR(item.issueDate)}` : ''}
@@ -1320,7 +1327,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => cycleDocumentStatus(item)}
-                        className="px-2 py-1 rounded bg-slate-50 border border-slate-200 hover:bg-slate-100 cursor-pointer"
+                        className="px-2 py-1 rounded bg-white/[0.04] border border-[#D4AF37]/20 hover:bg-white/[0.08] cursor-pointer"
                       >
                         {renderStatusIndicator(item.status)}
                       </button>
@@ -1329,7 +1336,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                           href={previewHref}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="p-1 text-amber-700 hover:text-[#090B0E]"
+                          className="p-1 text-[#F5C451] hover:text-white"
                           title="Abrir arquivo"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
@@ -1338,7 +1345,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => handleDeleteDocument(item)}
-                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
                         aria-label={`Excluir ${item.title}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1354,16 +1361,16 @@ export const CustomerDossierPanel: React.FC<Props> = ({
 
       {/* Modal Ficha / Dossiê para Impressão */}
       {showPrintDossier && selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto ideal-pop">
             <div className="flex items-center justify-between no-print">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 Ficha Cadastral & Ficheiro — {selectedCustomer.name}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowPrintDossier(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1423,7 +1430,7 @@ export const CustomerDossierPanel: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowPrintDossier(false)}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 text-sm font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:bg-white/[0.08] cursor-pointer"
               >
                 Fechar
               </button>

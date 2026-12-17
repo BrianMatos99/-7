@@ -8,7 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import {
   Customer,
@@ -108,7 +108,10 @@ export const PostSaleView: React.FC<Props> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim()) return;
+    if (!customerName.trim()) {
+      notify('Informe o nome do cliente.', 'error');
+      return;
+    }
     setSaving(true);
     const os = orders.find((o) => o.id === selectedOrderId);
     const psId = makeSafeId('ps');
@@ -132,7 +135,8 @@ export const PostSaleView: React.FC<Props> = ({
       notify(`Acompanhamento de pós-venda criado para ${customerName.trim()}!`);
       setShowModal(false);
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/postSales`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/postSales`);
     } finally {
       setSaving(false);
     }
@@ -146,7 +150,8 @@ export const PostSaleView: React.FC<Props> = ({
       });
       notify(`${item.customerName}: ${POST_SALE_STATUS_LABELS[nextStatus]}.`, 'info');
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/postSales/${item.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/postSales/${item.id}`);
     }
   };
 
@@ -158,7 +163,8 @@ export const PostSaleView: React.FC<Props> = ({
       });
       notify(`Avaliação ${stars}/5 registrada para ${item.customerName}.`);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/postSales/${item.id}`);
+      notify(getFriendlyFirestoreError(error), 'error');
+      logFirestoreError(error, OperationType.UPDATE, `shops/${shop.id}/postSales/${item.id}`);
     }
   };
 
@@ -197,16 +203,16 @@ export const PostSaleView: React.FC<Props> = ({
   };
 
   const modalInputClass =
-    'w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500';
+    'w-full px-3 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]';
 
   return (
     <div className="space-y-6 ideal-pop">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
+          <h1 className="font-display text-2xl font-bold text-white">
             Pós-Venda e Adaptação Visual
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-slate-400">
             Acompanhe adaptação de lentes multifocais, retornos pós-entrega e satisfação do cliente.
           </p>
         </div>
@@ -223,28 +229,28 @@ export const PostSaleView: React.FC<Props> = ({
 
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="tech-surface border border-slate-200 rounded-xl p-5 ideal-card-pop">
-          <p className="text-xs text-slate-500">Retornos pendentes</p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-amber-700 tabular-nums">
+        <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-5 ideal-card-pop">
+          <p className="text-xs text-slate-400">Retornos pendentes</p>
+          <p className="mt-2 font-mono text-2xl font-semibold text-[#F5C451] tabular-nums">
             {scoped.filter((p) => p.status === 'pendente').length}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Contatos de adaptação e garantia</p>
+          <p className="mt-1 text-xs text-slate-400">Contatos de adaptação e garantia</p>
         </div>
 
-        <div className="tech-surface border border-slate-200 rounded-xl p-5 ideal-card-pop">
-          <p className="text-xs text-slate-500">Concluídos / Resolvidos</p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-emerald-600 tabular-nums">
+        <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-5 ideal-card-pop">
+          <p className="text-xs text-slate-400">Concluídos / Resolvidos</p>
+          <p className="mt-2 font-mono text-2xl font-semibold text-emerald-400 tabular-nums">
             {scoped.filter((p) => p.status === 'resolvido').length}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Clientes satisfeitos após entrega</p>
+          <p className="mt-1 text-xs text-slate-400">Clientes satisfeitos após entrega</p>
         </div>
 
-        <div className="tech-surface tech-reticle border border-slate-200 rounded-xl p-5 ideal-card-pop">
-          <p className="text-xs text-slate-500">Nota média de satisfação</p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-[#090B0E] tabular-nums">
+        <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl p-5 ideal-card-pop">
+          <p className="text-xs text-slate-400">Nota média de satisfação</p>
+          <p className="mt-2 font-mono text-2xl font-semibold text-white tabular-nums">
             {ratedItems.length > 0 ? `${avgRating.toFixed(1)} / 5` : '—'}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-400">
             Baseado em {ratedItems.length}{' '}
             {ratedItems.length === 1 ? 'avaliação' : 'avaliações'}
           </p>
@@ -252,14 +258,14 @@ export const PostSaleView: React.FC<Props> = ({
       </div>
 
       {/* Filtro */}
-      <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg w-fit overflow-x-auto">
+      <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg w-fit overflow-x-auto">
         <button
           type="button"
           onClick={() => setStatusFilter('all')}
           className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer border ideal-pill-pop ${
             statusFilter === 'all'
-              ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-transparent'
+              ? 'tech-nav-active border-[#F5C451] font-semibold'
+              : 'text-slate-400 hover:text-white hover:bg-white/[0.06] border-transparent'
           }`}
         >
           Todos ({postSales.length})
@@ -272,8 +278,8 @@ export const PostSaleView: React.FC<Props> = ({
               onClick={() => setStatusFilter(st)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer border ideal-pill-pop ${
                 statusFilter === st
-                  ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-transparent'
+                  ? 'tech-nav-active border-[#F5C451] font-semibold'
+                  : 'text-slate-400 hover:text-white hover:bg-white/[0.06] border-transparent'
               }`}
             >
               {label}
@@ -282,11 +288,11 @@ export const PostSaleView: React.FC<Props> = ({
         )}
       </div>
 
-      <div className="tech-surface tech-reticle border border-slate-200 rounded-xl overflow-hidden">
+      <div className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl overflow-hidden">
         {scoped.length === 0 ? (
           <div className="p-10 text-center space-y-3">
-            <HeartHandshake className="w-8 h-8 text-slate-400 mx-auto" />
-            <p className="text-sm text-slate-500">
+            <HeartHandshake className="w-8 h-8 text-slate-500 mx-auto" />
+            <p className="text-sm text-slate-400">
               Nenhum registro de pós-venda neste filtro.
             </p>
             <button
@@ -298,50 +304,50 @@ export const PostSaleView: React.FC<Props> = ({
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-white/10">
             {scoped.map((item) => (
               <div
                 key={item.id}
-                className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50"
+                className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.04]"
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-mono font-semibold text-amber-700 tabular-nums">
+                    <span className="font-mono font-semibold text-[#F5C451] tabular-nums">
                       Previsto {formatDateBR(item.dueDate)}
                     </span>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-slate-700 font-medium">
+                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-200 font-medium">
                       {POST_SALE_REASON_LABELS[item.reason]}
                     </span>
                     {item.orderNumber && (
                       <>
-                        <span className="text-slate-300">·</span>
-                        <span className="font-mono text-slate-500">{item.orderNumber}</span>
+                        <span className="text-slate-600">·</span>
+                        <span className="font-mono text-slate-400">{item.orderNumber}</span>
                       </>
                     )}
-                    <span className="text-slate-300">·</span>
+                    <span className="text-slate-600">·</span>
                     <span
                       className={
                         item.status === 'resolvido'
-                          ? 'text-emerald-700 font-medium'
+                          ? 'text-emerald-400 font-medium'
                           : item.status === 'contatado'
-                          ? 'text-amber-700 font-medium'
-                          : 'text-slate-700 font-medium'
+                          ? 'text-[#F5C451] font-medium'
+                          : 'text-slate-300 font-medium'
                       }
                     >
                       {POST_SALE_STATUS_LABELS[item.status]}
                     </span>
                   </div>
 
-                  <p className="text-base font-semibold text-[#090B0E] truncate">
+                  <p className="text-base font-semibold text-white truncate">
                     {item.customerName}
                   </p>
-                  {item.notes && <p className="text-xs text-slate-500">{item.notes}</p>}
+                  {item.notes && <p className="text-xs text-slate-400">{item.notes}</p>}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
                   {/* Avaliação por estrelas */}
-                  <div className="flex items-center gap-0.5 tech-inset border border-slate-200 rounded-lg px-2 py-1">
+                  <div className="flex items-center gap-0.5 tech-inset border border-[#D4AF37]/20 rounded-lg px-2 py-1">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <button
                         key={star}
@@ -353,8 +359,8 @@ export const PostSaleView: React.FC<Props> = ({
                         <Star
                           className={`w-3.5 h-3.5 ${
                             star <= item.rating
-                              ? 'text-amber-500 fill-amber-400'
-                              : 'text-slate-300 hover:text-slate-400'
+                              ? 'text-[#F5C451] fill-[#F5C451]'
+                              : 'text-slate-600 hover:text-slate-400'
                           }`}
                         />
                       </button>
@@ -372,7 +378,7 @@ export const PostSaleView: React.FC<Props> = ({
                           onClick={() => {
                             if (item.status === 'pendente') updateStatus(item, 'contatado');
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 ideal-pill-pop"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-300 bg-emerald-500/12 border border-emerald-500/35 rounded-lg hover:bg-emerald-500/20 ideal-pill-pop"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           <span>{waAlert.label}</span>
@@ -384,7 +390,7 @@ export const PostSaleView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => updateStatus(item, 'contatado')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
                         >
                           <span>Marcar Contatado</span>
                         </button>
@@ -411,25 +417,25 @@ export const PostSaleView: React.FC<Props> = ({
       </div>
 
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#090B0E]">
+              <h3 className="font-display text-lg font-bold text-white">
                 Novo Acompanhamento de Pós-Venda
               </h3>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-3">
+            <form onSubmit={handleSave} noValidate className="space-y-3">
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Vincular Ordem de Serviço (opcional)
                   </label>
                   <select
@@ -447,7 +453,7 @@ export const PostSaleView: React.FC<Props> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Ou escolher cliente
                   </label>
                   <select
@@ -467,7 +473,7 @@ export const PostSaleView: React.FC<Props> = ({
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Nome do cliente *
                   </label>
                   <input
@@ -479,7 +485,7 @@ export const PostSaleView: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     WhatsApp
                   </label>
                   <input
@@ -490,7 +496,7 @@ export const PostSaleView: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Motivo do retorno
                   </label>
                   <select
@@ -506,7 +512,7 @@ export const PostSaleView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
                     Data do contato *
                   </label>
                   <input
@@ -520,7 +526,7 @@ export const PostSaleView: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
                   Observações de adaptação / garantia
                 </label>
                 <textarea
@@ -536,7 +542,7 @@ export const PostSaleView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
+                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-[#D4AF37]/25 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
                 >
                   Cancelar
                 </button>

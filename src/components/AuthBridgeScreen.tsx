@@ -84,20 +84,20 @@ export const AuthBridgeScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen tech-canvas text-slate-900 flex items-center justify-center p-6">
-      <div className="max-w-sm w-full tech-surface border border-slate-200 rounded-xl p-6 space-y-5 text-center shadow-sm">
+    <div className="min-h-screen tech-canvas text-[#F5F2EB] flex items-center justify-center p-6">
+      <div className="max-w-sm w-full tech-surface gold-rim border rounded-xl p-6 space-y-5 text-center shadow-2xl">
         <div className="flex justify-center">
-          <IdealBrandMark shopName="IDEAL ÓTICA" variant="light" />
+          <IdealBrandMark shopName="IDEAL ÓTICA" variant="navy" />
         </div>
 
-        <p className="text-sm text-slate-600">{status}</p>
+        <p className="text-sm text-slate-300">{status}</p>
 
         {!showManualButton && !error && (
-          <div className="w-7 h-7 border-2 border-[#EAB308] border-t-transparent rounded-full animate-spin mx-auto" />
+          <div className="w-7 h-7 border-2 border-[#F5C451] border-t-transparent rounded-full animate-spin mx-auto" />
         )}
 
         {error && (
-          <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 break-words">
+          <p className="text-xs text-rose-200 bg-rose-500/12 border border-rose-500/35 rounded-lg p-3 break-words">
             {error}
           </p>
         )}
