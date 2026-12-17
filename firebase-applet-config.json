@@ -1,12 +1,12 @@
 {
-  "projectId": "juicy-encoder-25zxv",
-  "appId": "1:91544789702:web:005dc559d6d8d64255adc7",
-  "apiKey": "AIzaSyAT00chVaJXwyK96z09fCGZZdm3K3codks",
-  "authDomain": "juicy-encoder-25zxv.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-brianmatosfonsec-e5101c36-ccf8-4cc4-ab1d-ff6a248ccfa4",
-  "storageBucket": "juicy-encoder-25zxv.firebasestorage.app",
-  "messagingSenderId": "91544789702",
+  "projectId": "gen-lang-client-0760479567",
+  "appId": "1:825087273007:web:955174df5052619c27beda",
+  "apiKey": "AIzaSyB7vkR6WCsqSr5Wavp9360lalm1thov2hI",
+  "authDomain": "gen-lang-client-0760479567.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-system-b700cd0e-590a-4340-a252-43ec331031a3",
+  "storageBucket": "gen-lang-client-0760479567.firebasestorage.app",
+  "messagingSenderId": "825087273007",
   "measurementId": "",
-  "oAuthClientId": "91544789702-3tl7r02lkclqqspa28u0ltg0qgvfhqdt.apps.googleusercontent.com",
+  "oAuthClientId": "825087273007-ao4d4kj4bi68aaqcr97nhmkkn2adka91.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

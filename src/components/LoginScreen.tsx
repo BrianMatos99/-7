@@ -10,20 +10,25 @@ const BRAND_LOGO = '/assets/aistudio/WhatsApp_Image_2026-12-16_at_22.21.41_5755e
 export const LoginScreen: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [unauthorizedHost, setUnauthorizedHost] = useState('');
+  const [copiedHost, setCopiedHost] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
 
   const handleGoogleSignIn = async () => {
     setLoading(true);
     setError('');
+    setUnauthorizedHost('');
+    setCopiedHost(false);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Não foi possível concluir o login.';
       if (msg.includes('auth/unauthorized-domain')) {
         const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setUnauthorizedHost(host);
         setError(
-          `Domínio não autorizado no Firebase Authentication (${host}). Adicione este domínio em Authentication → Settings → Authorized domains no Console do Firebase ou configure um novo projeto Firebase para o app.`
+          `Domínio não autorizado no projeto Firebase configurado. Adicione "${host}" em Authentication → Settings → Authorized domains no Console do Firebase.`
         );
       } else {
         setError(msg);
@@ -31,6 +36,13 @@ export const LoginScreen: React.FC = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCopyHost = () => {
+    if (!unauthorizedHost || typeof navigator === 'undefined') return;
+    navigator.clipboard?.writeText(unauthorizedHost);
+    setCopiedHost(true);
+    window.setTimeout(() => setCopiedHost(false), 1800);
   };
 
   return (
@@ -98,7 +110,25 @@ export const LoginScreen: React.FC = () => {
               <ArrowRight className="w-4 h-4" />
             </button>
 
-            {error && <p className="text-sm text-rose-400 font-medium">{error}</p>}
+            {error && (
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 space-y-2">
+                <p className="text-xs sm:text-sm text-rose-300 font-medium">{error}</p>
+                {unauthorizedHost && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="text-[11px] font-mono text-slate-200 bg-[#0B0D11] border border-white/15 px-2 py-1 rounded break-all">
+                      {unauthorizedHost}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyHost}
+                      className="px-2.5 py-1 text-xs font-semibold text-[#090B0E] tech-btn-gold rounded cursor-pointer"
+                    >
+                      {copiedHost ? 'Domínio copiado!' : 'Copiar domínio'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

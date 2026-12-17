@@ -1,0 +1,40 @@
+name: Gerar EXE Portable (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-windows-portable:
+    runs-on: windows-latest
+
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias do app
+        run: npm install
+
+      - name: Instalar Electron e Electron Builder
+        run: npm install --no-save electron@^35.0.0 electron-builder@^26.0.0
+
+      - name: Gerar build web
+        run: npm run build
+
+      - name: Gerar EXE Portable
+        run: npx electron-builder --config electron-builder.json --win portable
+
+      - name: Publicar artefato Ideal-Otica-Portable.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ideal-Otica-Portable
+          path: release/Ideal-Otica-Portable.exe
+          if-no-files-found: error
