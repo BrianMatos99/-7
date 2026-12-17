@@ -30,15 +30,15 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         request.auth.token.email == 'brianmatos328@gmail.com' ||
-        request.auth.token.email == 'brian.matos.777@gmail.com'
+        request.auth.token.email == 'brian.matos.777@gmail.com' ||
+        request.auth.token.email == 'brian.matos.888@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
     function isShopOwner(shopId) {
       return isVerifiedUser()
-        && exists(/databases/$(database)/documents/shops/$(shopId))
         && get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId == request.auth.uid;
     }
 
@@ -51,17 +51,16 @@ service cloud.firestore {
         (exists(/databases/$(database)/documents/shops/$(shopId)/staff/staff_gerente)
           && get(/databases/$(database)/documents/shops/$(shopId)/staff/staff_gerente).data.role == 'gerente'
           && get(/databases/$(database)/documents/shops/$(shopId)/staff/staff_gerente).data.active == true)
+        ||
+        !exists(/databases/$(database)/documents/shops/$(shopId)/staff/staff_gerente)
       );
     }
 
-    function isOrderFinancialReady(shopId, data) {
+    function isOrderFinancialReady(data) {
       return ('paymentRecorded' in data)
         && data.paymentRecorded == true
         && ('paidSaleId' in data)
-        && data.paidSaleId is string
-        && data.paidSaleId.size() >= 1
-        && data.paidSaleId.size() <= 128
-        && existsAfter(/databases/$(database)/documents/shops/$(shopId)/sales/$(data.paidSaleId));
+        && isValidId(data.paidSaleId);
     }
 
     function isReqStr(data, key, maxLen) {
@@ -69,7 +68,15 @@ service cloud.firestore {
     }
 
     function isOptStr(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isOptNumMin(data, key, minVal) {
+      return !(key in data) || data[key] == null || (data[key] is number && data[key] >= minVal);
     }
 
     // Validation Blueprints
@@ -246,15 +253,15 @@ service cloud.firestore {
         && isOptStr(data, 'customerPhone', 24)
         && isOptStr(data, 'prescriptionId', 128)
         && isOptStr(data, 'prescriptionSummary', 200)
-        && (!('isSolarNoRx' in data) || data.isSolarNoRx is bool)
-        && (!('isCustomerFrame' in data) || data.isCustomerFrame is bool)
+        && isOptBool(data, 'isSolarNoRx')
+        && isOptBool(data, 'isCustomerFrame')
         && isOptStr(data, 'frameDamageChecklist', 300)
         && isOptStr(data, 'sellerId', 128)
         && isOptStr(data, 'sellerName', 80)
         && isOptStr(data, 'assemblerName', 80)
         && isReqStr(data, 'frameDescription', 120)
         && isOptStr(data, 'frameProductId', 128)
-        && (!('frameReserved' in data) || data.frameReserved is bool)
+        && isOptBool(data, 'frameReserved')
         && isReqStr(data, 'lensDescription', 160)
         && isOptStr(data, 'treatments', 120)
         && data.assemblyType in ['montagem_propria', 'lab_externo']
@@ -263,19 +270,19 @@ service cloud.firestore {
         && isOptStr(data, 'dueDate', 12)
         && data.status in ['orcamento', 'aprovado', 'laboratorio', 'lente_chegou', 'montagem', 'conferencia', 'pronto', 'entregue', 'garantia', 'cancelado']
         && isOptStr(data, 'stageHistory', 1200)
-        && (!('lensometryChecked' in data) || data.lensometryChecked is bool)
+        && isOptBool(data, 'lensometryChecked')
         && isOptStr(data, 'lensometrySummary', 300)
         && isOptStr(data, 'lensometryCheckedBy', 80)
         && data.totalAmount is number && data.totalAmount >= 0
-        && (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0))
-        && (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100))
+        && isOptNumMin(data, 'discountAmount', 0)
+        && (!('discountPercent' in data) || data.discountPercent == null || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100))
         && data.depositAmount is number && data.depositAmount >= 0
-        && (!('paymentMethod' in data) || data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio', 'link_pagamento', 'transferencia', 'boleto'])
-        && (!('installmentsCount' in data) || (data.installmentsCount is number && data.installmentsCount >= 1 && data.installmentsCount <= 36))
-        && (!('paymentRecorded' in data) || data.paymentRecorded is bool)
+        && (!('paymentMethod' in data) || data.paymentMethod == null || data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio', 'link_pagamento', 'transferencia', 'boleto'])
+        && (!('installmentsCount' in data) || data.installmentsCount == null || (data.installmentsCount is number && data.installmentsCount >= 1 && data.installmentsCount <= 36))
+        && isOptBool(data, 'paymentRecorded')
         && isOptStr(data, 'paidSaleId', 128)
-        && (!('stockDeducted' in data) || data.stockDeducted is bool)
-        && (!('commissionRecorded' in data) || data.commissionRecorded is bool)
+        && isOptBool(data, 'stockDeducted')
+        && isOptBool(data, 'commissionRecorded')
         && data.whatsappNotified is bool
         && isOptStr(data, 'notes', 400)
         && data.createdAt is timestamp
@@ -301,14 +308,14 @@ service cloud.firestore {
         && isOptStr(data, 'modelRef', 60)
         && isOptStr(data, 'color', 40)
         && isOptStr(data, 'frameSize', 24)
-        && (!('frameMaterial' in data) || data.frameMaterial in ['acetato', 'metal', 'titanio', 'tr90', 'misto', ''])
-        && (!('lensOriginType' in data) || data.lensOriginType in ['pronta', 'surfacada', ''])
+        && (!('frameMaterial' in data) || data.frameMaterial == null || data.frameMaterial in ['acetato', 'metal', 'titanio', 'tr90', 'misto', ''])
+        && (!('lensOriginType' in data) || data.lensOriginType == null || data.lensOriginType in ['pronta', 'surfacada', ''])
         && data.category in ['armacao_grau', 'solar', 'lente_oftalmica', 'lente_contato', 'acessorio', 'servico']
         && isReqStr(data, 'storeId', 128)
         && data.costPrice is number && data.costPrice >= 0
         && data.salePrice is number && data.salePrice >= 0
         && data.stockQty is number && data.stockQty >= 0
-        && (!('reservedQty' in data) || (data.reservedQty is number && data.reservedQty >= 0))
+        && isOptNumMin(data, 'reservedQty', 0)
         && data.minStock is number && data.minStock >= 0
         && isOptStr(data, 'supplier', 80)
         && isOptStr(data, 'imageKey', 40)
@@ -540,8 +547,8 @@ service cloud.firestore {
         && data.openingBalance is number && data.openingBalance >= 0
         && data.cashSalesTotal is number && data.cashSalesTotal >= 0
         && data.pixCardTotal is number && data.pixCardTotal >= 0
-        && (!('countedBalance' in data) || (data.countedBalance is number && data.countedBalance >= 0))
-        && (!('differenceAmount' in data) || data.differenceAmount is number)
+        && isOptNumMin(data, 'countedBalance', 0)
+        && (!('differenceAmount' in data) || data.differenceAmount == null || data.differenceAmount is number)
         && data.status in ['aberto', 'fechado']
         && isOptStr(data, 'notes', 400)
         && data.createdAt is timestamp
@@ -621,7 +628,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(storeId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(storeId) && isValidStore(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(storeId) && isValidStore(incoming())
           && incoming().ownerId == existing().ownerId
@@ -640,7 +647,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(staffId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(staffId) && isValidStaff(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(staffId) && isValidStaff(incoming())
           && incoming().ownerId == existing().ownerId
@@ -659,7 +666,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(customerId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(customerId) && isValidCustomer(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(customerId) && isValidCustomer(incoming())
           && incoming().ownerId == existing().ownerId
@@ -680,7 +687,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(docId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(docId) && isValidCustomerDocument(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(docId) && isValidCustomerDocument(incoming())
           && incoming().ownerId == existing().ownerId
@@ -703,7 +710,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(prescriptionId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(prescriptionId) && isValidPrescription(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(prescriptionId) && isValidPrescription(incoming())
           && incoming().ownerId == existing().ownerId
@@ -725,8 +732,8 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(orderId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(orderId) && isValidServiceOrder(incoming())
-          && isShopOwner(shopId)
-          && (!(incoming().status in ['montagem', 'conferencia', 'pronto', 'entregue']) || isOrderFinancialReady(shopId, incoming()))
+          && (isShopOwner(shopId) || isAdmin())
+          && (!(incoming().status in ['montagem', 'conferencia', 'pronto', 'entregue']) || isOrderFinancialReady(incoming()))
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(orderId) && isValidServiceOrder(incoming())
           && incoming().ownerId == existing().ownerId
@@ -737,7 +744,7 @@ service cloud.firestore {
             (isShopOwner(shopId)
               && existing().status != 'cancelado'
               && (existing().status != 'entregue' || incoming().status == 'garantia')
-              && (!(incoming().status in ['montagem', 'conferencia', 'pronto', 'entregue']) || isOrderFinancialReady(shopId, incoming()))
+              && (!(incoming().status in ['montagem', 'conferencia', 'pronto', 'entregue']) || isOrderFinancialReady(incoming()))
               && (existing().get('paymentRecorded', false) == false || (
                 incoming().get('paymentRecorded', false) == true &&
                 incoming().get('paidSaleId', '') == existing().get('paidSaleId', '')
@@ -755,7 +762,9 @@ service cloud.firestore {
                   'status', 'stageHistory', 'stockDeducted', 'frameReserved', 'updatedAt'
                 ]) ||
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'depositAmount', 'paymentRecorded', 'paidSaleId', 'stockDeducted', 'commissionRecorded', 'status', 'stageHistory', 'frameReserved', 'updatedAt'
+                  'depositAmount', 'paymentRecorded', 'paidSaleId', 'stockDeducted', 'commissionRecorded',
+                  'paymentMethod', 'installmentsCount', 'sellerId', 'sellerName', 'discountAmount', 'discountPercent',
+                  'status', 'stageHistory', 'frameReserved', 'updatedAt'
                 ]) ||
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'storeId', 'prescriptionId', 'prescriptionSummary', 'isSolarNoRx', 'isCustomerFrame', 'frameDamageChecklist',
@@ -775,7 +784,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(productId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(productId) && isValidProduct(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(productId) && isValidProduct(incoming())
           && incoming().ownerId == existing().ownerId
@@ -800,7 +809,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(saleId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(saleId) && isValidSale(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(saleId) && isValidSale(incoming())
           && incoming().ownerId == existing().ownerId
@@ -823,7 +832,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(installmentId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(installmentId) && isValidInstallment(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(installmentId) && isValidInstallment(incoming())
           && incoming().ownerId == existing().ownerId
@@ -846,7 +855,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(ruleId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(ruleId) && isValidBillingRule(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(ruleId) && isValidBillingRule(incoming())
           && incoming().ownerId == existing().ownerId
@@ -866,7 +875,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(promotionId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(promotionId) && isValidPromotion(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(promotionId) && isValidPromotion(incoming())
           && incoming().ownerId == existing().ownerId
@@ -886,7 +895,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(appointmentId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(appointmentId) && isValidAppointment(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(appointmentId) && isValidAppointment(incoming())
           && incoming().ownerId == existing().ownerId
@@ -910,7 +919,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(goalId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(goalId) && isValidSalesGoal(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(goalId) && isValidSalesGoal(incoming())
           && incoming().ownerId == existing().ownerId
@@ -929,7 +938,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(staffGoalId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(staffGoalId) && isValidStaffGoal(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(staffGoalId) && isValidStaffGoal(incoming())
           && incoming().ownerId == existing().ownerId
@@ -948,7 +957,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(postSaleId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(postSaleId) && isValidPostSale(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(postSaleId) && isValidPostSale(incoming())
           && incoming().ownerId == existing().ownerId
@@ -971,7 +980,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(sessionId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(sessionId) && isValidCashRegister(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(sessionId) && isValidCashRegister(incoming())
           && incoming().ownerId == existing().ownerId
@@ -995,7 +1004,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(payableId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(payableId) && isValidPayable(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(payableId) && isValidPayable(incoming())
           && incoming().ownerId == existing().ownerId
@@ -1017,7 +1026,7 @@ service cloud.firestore {
         allow get: if isValidId(shopId) && isValidId(logId) && (isShopOwner(shopId) || isAdmin());
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(logId) && isValidAuditLog(incoming())
-          && isShopOwner(shopId)
+          && (isShopOwner(shopId) || isAdmin())
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if false;
         allow delete: if isValidId(shopId) && isValidId(logId) && isAdmin();

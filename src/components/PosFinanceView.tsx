@@ -4,6 +4,7 @@ import {
   Barcode,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   ClipboardPlus,
   Plus,
   Minus,
@@ -12,6 +13,7 @@ import {
   Receipt,
   MessageCircle,
   FileCheck2,
+  FileText,
   Printer,
   X,
   Users,
@@ -27,6 +29,7 @@ import {
   Lock,
   Unlock,
   ShieldAlert,
+  ShoppingCart,
   RotateCcw,
   Wallet,
 } from 'lucide-react';
@@ -38,17 +41,26 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
+import {
+  BatchOperationDebugInfo,
+  db,
+  getFriendlyFirestoreError,
+  logFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { payableSchema, validateDiscountByRole } from '../lib/validation';
 import { BRAND_LOGO_URL } from '../App';
 import { CustomerDossierPanel } from './CustomerDossierPanel';
 import { IdealBrandMark } from './IdealBrandMark';
-import { NewOrderWorkbench } from './NewOrderWorkbench';
+import {
+  EmbeddedOrderCheckoutParams,
+  EmbeddedOrderDraft,
+  NewOrderWorkbench,
+} from './NewOrderWorkbench';
 import { QrCodeSvg } from './QrCodeSvg';
 import {
   AUDIT_ACTION_LABELS,
-  AssemblyType,
   AuditActionType,
   AuditLogEntry,
   CATEGORY_LABELS,
@@ -71,7 +83,9 @@ import {
   ROLE_DISCOUNT_LIMITS,
   ROLE_LABELS,
   Sale,
+  OS_STATUS_LABELS,
   ServiceOrder,
+  ServiceOrderStatus,
   Shop,
   StaffMember,
   StaffRole,
@@ -126,6 +140,8 @@ interface Props {
   auditLogs?: AuditLogEntry[];
   activeStoreId: string;
   initialSubTab: PosSubTab;
+  initialPdvMode?: 'caixa' | 'nova_os';
+  onPdvModeChange?: (mode: 'caixa' | 'nova_os') => void;
   prefillOS?: ServiceOrder | null;
   prefillPromo?: Promotion | null;
   onClearPrefillOS: () => void;
@@ -137,7 +153,7 @@ interface Props {
     details: string;
     storeId?: string;
   }) => Promise<void> | void;
-  onNavigateTab?: (tab: 'pdv' | 'bip' | 'os') => void;
+  onNavigateTab?: (tab: 'pdv' | 'bip' | 'os' | 'lancar_os') => void;
 }
 
 const ROLE_PRIORITY: Record<StaffRole, number> = {
@@ -171,6 +187,8 @@ function formatDateTimeBR(date: Date | null): string {
   }).format(date);
 }
 
+type PdvLaunchMode = 'nova_os' | 'produtos' | 'os_abertas';
+
 export const PosFinanceView: React.FC<Props> = ({
   uid,
   shop,
@@ -190,6 +208,8 @@ export const PosFinanceView: React.FC<Props> = ({
   auditLogs = [],
   activeStoreId,
   initialSubTab,
+  initialPdvMode = 'nova_os',
+  onPdvModeChange,
   prefillOS,
   prefillPromo,
   onClearPrefillOS,
@@ -199,9 +219,15 @@ export const PosFinanceView: React.FC<Props> = ({
 }) => {
   const { notify } = useToast();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const pdvBarcodeInputRef = useRef<HTMLInputElement>(null);
   const checkoutLockRef = useRef(false);
-  const quickOSLockRef = useRef(false);
+  const embeddedActionRef = useRef<
+    ((params: EmbeddedOrderCheckoutParams) => Promise<void>) | null
+  >(null);
   const [subTab, setSubTab] = useState<PosSubTab>(initialSubTab);
+  const [launchMode, setLaunchMode] = useState<PdvLaunchMode>(
+    initialPdvMode === 'nova_os' ? 'nova_os' : 'nova_os'
+  );
   const [bipMode, setBipMode] = useState<'venda' | 'conferencia'>('venda');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -236,8 +262,15 @@ export const PosFinanceView: React.FC<Props> = ({
   const [selectedOSId, setSelectedOSId] = useState('');
   const [selectedPromoId, setSelectedPromoId] = useState('');
   const [customerId, setCustomerId] = useState('');
-  const [checkoutCustomerSearch, setCheckoutCustomerSearch] = useState('');
-  const [quickCheckoutBarcode, setQuickCheckoutBarcode] = useState('');
+  const [pdvCustomerSearch, setPdvCustomerSearch] = useState('');
+  const [showInlineNewCustomer, setShowInlineNewCustomer] = useState(false);
+  const [newCustName, setNewCustName] = useState('');
+  const [newCustPhone, setNewCustPhone] = useState('');
+  const [newCustBirth, setNewCustBirth] = useState('');
+  const [newCustConvenio, setNewCustConvenio] = useState('');
+  const [savingInlineCust, setSavingInlineCust] = useState(false);
+  const [showCustomerDossier, setShowCustomerDossier] = useState(false);
+  const [openOrderSearch, setOpenOrderSearch] = useState('');
   const [sellerId, setSellerId] = useState(() =>
     activeStaff && (activeStaff.role === 'vendedor' || activeStaff.role === 'gerente')
       ? activeStaff.id
@@ -251,8 +284,24 @@ export const PosFinanceView: React.FC<Props> = ({
   const [cashReceived, setCashReceived] = useState('');
   const [fiscalType, setFiscalType] = useState<FiscalType>('nfce');
   const [saving, setSaving] = useState(false);
+  const [embeddedSaving, setEmbeddedSaving] = useState(false);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [chargeFullOrderAmount, setChargeFullOrderAmount] = useState(false);
+  const [osDraft, setOsDraft] = useState<EmbeddedOrderDraft>({
+    frameDescription: '',
+    lensDescription: '',
+    frameProductId: '',
+    isSolarNoRx: false,
+    isCustomerFrame: false,
+    hasContent: false,
+  });
+  const [osPriceInput, setOsPriceInput] = useState('0');
+  const [osDepositInput, setOsDepositInput] = useState('0');
+  const [osChargeFullNow, setOsChargeFullNow] = useState(false);
+  const [osDueDate, setOsDueDate] = useState(() => addDaysISO(4));
+  const [osInitialStatus, setOsInitialStatus] = useState<ServiceOrderStatus>('orcamento');
+  const [osNotes, setOsNotes] = useState('');
+  const [showOsExtras, setShowOsExtras] = useState(false);
   const [crediarioSearch, setCrediarioSearch] = useState('');
   const [crediarioFilter, setCrediarioFilter] = useState<'all' | 'open' | 'overdue' | 'paid'>('all');
   const [crediarioViewMode, setCrediarioViewMode] = useState<'contracts' | 'installments'>('contracts');
@@ -282,20 +331,6 @@ export const PosFinanceView: React.FC<Props> = ({
   // Estado Comissões (Faturamento vs Margem)
   const [commissionMode, setCommissionMode] = useState<'faturamento' | 'margem'>('faturamento');
 
-  // Estado do bloco "Adicionar O.S." (antes do Fechamento da Venda)
-  const [showQuickOSCard, setShowQuickOSCard] = useState(false);
-  const [showFullOSModal, setShowFullOSModal] = useState(false);
-  const [osFrameProductId, setOsFrameProductId] = useState('');
-  const [osFrameDesc, setOsFrameDesc] = useState('');
-  const [osLensDesc, setOsLensDesc] = useState('');
-  const [osAssemblyType, setOsAssemblyType] = useState<AssemblyType>('montagem_propria');
-  const [osRxId, setOsRxId] = useState('');
-  const [osIsSolarNoRx, setOsIsSolarNoRx] = useState(false);
-  const [osDueDate, setOsDueDate] = useState(() => addDaysISO(4));
-  const [osTotal, setOsTotal] = useState('0');
-  const [osDeposit, setOsDeposit] = useState('0');
-  const [savingQuickOS, setSavingQuickOS] = useState(false);
-
   // Estado da aba Funcionários & Comissões
   const [commPeriod, setCommPeriod] = useState<CommissionPeriod>('month');
   const [selectedEmployeeKey, setSelectedEmployeeKey] = useState<string | null>(null);
@@ -312,6 +347,18 @@ export const PosFinanceView: React.FC<Props> = ({
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  useEffect(() => {
+    if (initialPdvMode === 'nova_os') {
+      setSubTab('pdv');
+      setLaunchMode('nova_os');
+    }
+  }, [initialPdvMode]);
+
+  const switchLaunchMode = (mode: PdvLaunchMode) => {
+    setLaunchMode(mode);
+    onPdvModeChange?.(mode === 'nova_os' ? 'nova_os' : 'caixa');
+  };
 
   useEffect(() => {
     if (subTab === 'bip') {
@@ -342,6 +389,7 @@ export const PosFinanceView: React.FC<Props> = ({
         onClearPrefillOS();
         return;
       }
+      setLaunchMode('os_abertas');
       const remaining = Math.max(0, prefillOS.totalAmount - prefillOS.depositAmount);
       setSelectedOSId(prefillOS.id);
       setChargeFullOrderAmount(false);
@@ -371,11 +419,23 @@ export const PosFinanceView: React.FC<Props> = ({
     [promotions]
   );
 
+  const computeUnifiedBaseSubtotal = () => {
+    const embeddedActive = launchMode === 'nova_os' && !selectedOSId;
+    if (!embeddedActive) {
+      return cart.reduce((acc, i) => acc + i.price * i.qty, 0);
+    }
+    const osGross = Math.max(0, Number(osPriceInput) || 0);
+    const extraSum = cart
+      .filter((i) => !i.id.startsWith('os_'))
+      .reduce((acc, i) => acc + i.price * i.qty, 0);
+    return osGross + extraSum;
+  };
+
   const applyPromoSelection = (promoId: string) => {
     setSelectedPromoId(promoId);
     const promo = activePromos.find((p) => p.id === promoId);
     if (!promo) return;
-    const baseSub = cart.reduce((acc, i) => acc + i.price * i.qty, 0);
+    const baseSub = computeUnifiedBaseSubtotal();
     const computed =
       promo.discountType === 'percent'
         ? Number(((baseSub * promo.discountValue) / 100).toFixed(2))
@@ -388,7 +448,13 @@ export const PosFinanceView: React.FC<Props> = ({
     if (prefillPromo) {
       setSubTab('pdv');
       setSelectedPromoId(prefillPromo.id);
-      const baseSub = cart.reduce((acc, i) => acc + i.price * i.qty, 0);
+      const embeddedActive = launchMode === 'nova_os' && !selectedOSId;
+      const baseSub = embeddedActive
+        ? Math.max(0, Number(osPriceInput) || 0) +
+          cart
+            .filter((i) => !i.id.startsWith('os_'))
+            .reduce((acc, i) => acc + i.price * i.qty, 0)
+        : cart.reduce((acc, i) => acc + i.price * i.qty, 0);
       const computed =
         prefillPromo.discountType === 'percent'
           ? baseSub > 0
@@ -399,7 +465,7 @@ export const PosFinanceView: React.FC<Props> = ({
       notify(`Campanha "${prefillPromo.title}" pronta no caixa!`);
       onClearPrefillPromo?.();
     }
-  }, [prefillPromo, onClearPrefillPromo, cart, notify]);
+  }, [prefillPromo, onClearPrefillPromo, cart, notify, launchMode, selectedOSId, osPriceInput]);
 
   const defaultStoreId =
     activeStoreId === 'all' ? stores[0]?.id || 'store_matriz' : activeStoreId;
@@ -596,16 +662,6 @@ export const PosFinanceView: React.FC<Props> = ({
     notify(`Código "${searchTerm.trim()}" não encontrado no estoque.`, 'error');
   };
 
-  const framesForOS = useMemo(
-    () =>
-      products.filter(
-        (p) =>
-          (activeStoreId === 'all' || p.storeId === activeStoreId) &&
-          (p.category === 'armacao_grau' || p.category === 'solar')
-      ),
-    [products, activeStoreId]
-  );
-
   const selectedCustomerObj = useMemo(
     () => customers.find((c) => c.id === customerId) || null,
     [customers, customerId]
@@ -616,9 +672,14 @@ export const PosFinanceView: React.FC<Props> = ({
     [prescriptions, customerId]
   );
 
-  const filteredCheckoutCustomers = useMemo(() => {
-    const q = checkoutCustomerSearch.trim().toLowerCase();
-    const digits = checkoutCustomerSearch.replace(/\D/g, '');
+  const selectedCustomerDocsCount = useMemo(
+    () => (customerId ? customerDocuments.filter((d) => d.customerId === customerId).length : 0),
+    [customerDocuments, customerId]
+  );
+
+  const pdvFilteredCustomers = useMemo(() => {
+    const q = pdvCustomerSearch.trim().toLowerCase();
+    const digits = pdvCustomerSearch.replace(/\D/g, '');
     if (!q) return customers;
     return customers.filter((c) => {
       if (c.name.toLowerCase().includes(q)) return true;
@@ -626,11 +687,79 @@ export const PosFinanceView: React.FC<Props> = ({
       if (digits && (c.phone || '').replace(/\D/g, '').includes(digits)) return true;
       return false;
     });
-  }, [customers, checkoutCustomerSearch]);
+  }, [customers, pdvCustomerSearch]);
+
+  const unpaidOpenOrders = useMemo(() => {
+    const q = openOrderSearch.trim().toLowerCase();
+    return orders
+      .filter((o) => o.status !== 'cancelado' && !isOrderPaidInFinance(o, sales))
+      .filter((o) => activeStoreId === 'all' || o.storeId === activeStoreId)
+      .filter((o) => {
+        if (!q) return true;
+        return (
+          o.orderNumber.toLowerCase().includes(q) ||
+          o.customerName.toLowerCase().includes(q) ||
+          o.frameDescription.toLowerCase().includes(q) ||
+          o.lensDescription.toLowerCase().includes(q)
+        );
+      });
+  }, [orders, sales, activeStoreId, openOrderSearch]);
 
   useEffect(() => {
-    setOsRxId(selectedCustomerRxList[0]?.id || '');
-  }, [customerId, selectedCustomerRxList]);
+    if (!customerId) {
+      setShowCustomerDossier(false);
+    }
+  }, [customerId]);
+
+  const handleSaveInlineCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingInlineCust) return;
+    if (!newCustName.trim()) {
+      notify('Informe o nome completo do cliente.', 'error');
+      return;
+    }
+    if (!isValidWhatsAppPhone(newCustPhone)) {
+      notify('Informe um WhatsApp válido com DDD (mínimo 10 dígitos).', 'error');
+      return;
+    }
+    if (!newCustBirth.trim()) {
+      notify('Informe a data de nascimento do cliente.', 'error');
+      return;
+    }
+    setSavingInlineCust(true);
+    try {
+      const cid = makeSafeId('cust');
+      await setDoc(doc(db, 'shops', shop.id, 'customers', cid), {
+        ownerId: uid,
+        name: newCustName.trim().slice(0, 100),
+        cpf: '',
+        phone: newCustPhone.trim().slice(0, 24),
+        birthDate: newCustBirth.slice(0, 12),
+        email: '',
+        convenio: newCustConvenio.trim().slice(0, 60),
+        storeId: defaultStoreId,
+        allergies: '',
+        preferences: '',
+        notes: '',
+        lastExamDate: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setCustomerId(cid);
+      setPdvCustomerSearch('');
+      setNewCustName('');
+      setNewCustPhone('');
+      setNewCustBirth('');
+      setNewCustConvenio('');
+      setShowInlineNewCustomer(false);
+      notify(`Cliente "${newCustName.trim()}" cadastrado e selecionado!`);
+    } catch (err) {
+      notify(getFriendlyFirestoreError(err), 'error');
+      logFirestoreError(err, OperationType.WRITE, `shops/${shop.id}/customers`);
+    } finally {
+      setSavingInlineCust(false);
+    }
+  };
 
   const loadOrderObjIntoCart = (os: ServiceOrder, forceFullAmount = false) => {
     if (isOrderPaidInFinance(os, sales)) {
@@ -687,189 +816,28 @@ export const PosFinanceView: React.FC<Props> = ({
     );
   };
 
-  const loadOSIntoCart = (osId: string) => {
-    if (!osId) {
-      setSelectedOSId('');
-      setChargeFullOrderAmount(false);
-      setCart((prev) => prev.filter((i) => !i.id.startsWith('os_')));
-      return;
-    }
-    const os = orders.find((o) => o.id === osId);
-    if (!os) return;
-    loadOrderObjIntoCart(os, false);
-  };
-
-  const handleQuickCheckoutBarcodeSubmit = () => {
-    const q = quickCheckoutBarcode.trim().toLowerCase();
+  const handlePdvBarcodeSubmit = () => {
+    const q = searchTerm.trim().toLowerCase();
     if (!q) return;
-    const match = products.find(
+    const exact = products.find(
       (p) => p.barcode.toLowerCase() === q || p.sku.toLowerCase() === q
     );
-    if (!match) {
-      playBeepTone(false);
-      notify(`Código/SKU "${quickCheckoutBarcode.trim()}" não encontrado no estoque.`, 'error');
+    if (exact) {
+      playBeepTone(true);
+      addProductToCart(exact, true);
+      setSearchTerm('');
+      pdvBarcodeInputRef.current?.focus();
       return;
     }
-    playBeepTone(true);
-    addProductToCart(match, true);
-    setQuickCheckoutBarcode('');
-  };
-
-  const handleSelectOSFrame = (pid: string) => {
-    setOsFrameProductId(pid);
-    const prod = products.find((p) => p.id === pid);
-    if (prod) {
-      setOsFrameDesc(`${prod.name}${prod.brand ? ` (${prod.brand})` : ''}`);
-      if ((Number(osTotal) || 0) === 0) {
-        setOsTotal(String(prod.salePrice));
-      }
-    }
-  };
-
-  const handleQuickCreateOS = async () => {
-    if (quickOSLockRef.current) return;
-    const targetCustomer = selectedCustomerObj;
-    if (!targetCustomer) {
-      notify('Selecione ou cadastre um cliente antes de adicionar a O.S.', 'error');
+    if (scopedProducts.length === 1) {
+      playBeepTone(true);
+      addProductToCart(scopedProducts[0], true);
+      setSearchTerm('');
+      pdvBarcodeInputRef.current?.focus();
       return;
     }
-    if (!targetCustomer.birthDate?.trim() || !isValidWhatsAppPhone(targetCustomer.phone)) {
-      notify(
-        'Cliente com cadastro incompleto: preencha Data de Nascimento e WhatsApp antes de abrir O.S.',
-        'error'
-      );
-      return;
-    }
-    const linkedRx = selectedCustomerRxList.find((r) => r.id === osRxId);
-    if (!osIsSolarNoRx && !linkedRx) {
-      notify(
-        'Regra obrigatória: selecione uma Receita do cliente ou marque "Óculos Solar sem Grau".',
-        'error'
-      );
-      return;
-    }
-    if (!osFrameDesc.trim() || !osLensDesc.trim()) {
-      notify('Informe a armação e a lente da O.S.', 'error');
-      return;
-    }
-    const totalNum = Math.max(0, Number(osTotal) || 0);
-    const depositNum = Math.max(0, Number(osDeposit) || 0);
-    if (depositNum > totalNum && totalNum > 0) {
-      notify('A entrada não pode ser maior que o valor total da O.S.', 'error');
-      return;
-    }
-
-    const rxSummary = osIsSolarNoRx
-      ? 'Óculos Solar sem Grau'
-      : linkedRx
-        ? `OD ${linkedRx.odEsf} ${linkedRx.odCil} ${linkedRx.odEixo || ''} | OE ${linkedRx.oeEsf} ${linkedRx.oeCil} ${linkedRx.oeEixo || ''}`.trim()
-        : '';
-    const activeSeller = staff.find((s) => s.id === sellerId);
-    const osId = makeSafeId('os');
-    const maxOsNum = orders.reduce(
-      (max, o) => Math.max(max, parseInt(o.orderNumber.replace(/\D/g, ''), 10) || 0),
-      1001 + orders.length
-    );
-    const orderNumber = `OS-${maxOsNum + 1}`;
-    const stockFrame = osFrameProductId
-      ? products.find((p) => p.id === osFrameProductId)
-      : undefined;
-    const shouldReserve = Boolean(stockFrame && stockFrame.category !== 'servico');
-
-    quickOSLockRef.current = true;
-    setSavingQuickOS(true);
-    try {
-      const batch = writeBatch(db);
-      const osPayload = {
-        ownerId: uid,
-        orderNumber,
-        storeId: defaultStoreId,
-        customerId: targetCustomer.id,
-        customerName: (targetCustomer.name || 'Cliente').trim().slice(0, 100) || 'Cliente',
-        customerPhone: (targetCustomer.phone || '').slice(0, 24),
-        prescriptionId: osIsSolarNoRx ? '' : linkedRx?.id || '',
-        prescriptionSummary: rxSummary.slice(0, 200),
-        isSolarNoRx: osIsSolarNoRx,
-        isCustomerFrame: false,
-        frameDamageChecklist: '',
-        sellerId: activeSeller?.id || '',
-        sellerName: (activeSeller?.name || '').slice(0, 80),
-        assemblerName: osAssemblyType === 'montagem_propria' ? 'Oficina Própria' : '',
-        frameDescription: osFrameDesc.trim().slice(0, 120),
-        frameProductId: osFrameProductId,
-        frameReserved: shouldReserve,
-        lensDescription: osLensDesc.trim().slice(0, 160),
-        treatments: 'Antirreflexo',
-        assemblyType: osAssemblyType,
-        labName: osAssemblyType === 'montagem_propria' ? 'Oficina Própria' : 'Laboratório Externo',
-        labOrderCode: '',
-        dueDate: osDueDate.slice(0, 12),
-        status: 'aprovado' as const,
-        stageHistory: appendStageHistory(undefined, {
-          stage: 'aprovado',
-          at: `${todayISO()} ${nowTimeBR()}`,
-          by: activeStaff?.name || activeSeller?.name || 'Balcão',
-          note: 'O.S. rápida criada no PDV',
-        }),
-        lensometryChecked: false,
-        lensometrySummary: '',
-        lensometryCheckedBy: '',
-        totalAmount: totalNum,
-        discountAmount: 0,
-        discountPercent: 0,
-        depositAmount: depositNum,
-        paymentRecorded: false,
-        paidSaleId: '',
-        stockDeducted: false,
-        commissionRecorded: false,
-        whatsappNotified: false,
-        notes: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
-      const canBatchReserve = Boolean(
-        shouldReserve &&
-          stockFrame &&
-          stockFrame.ownerId === uid &&
-          stockFrame.createdAt &&
-          stockFrame.barcode &&
-          stockFrame.sku &&
-          stockFrame.storeId &&
-          typeof stockFrame.costPrice === 'number' &&
-          typeof stockFrame.salePrice === 'number' &&
-          typeof stockFrame.stockQty === 'number' &&
-          typeof stockFrame.minStock === 'number'
-      );
-
-      batch.set(doc(db, 'shops', shop.id, 'serviceOrders', osId), {
-        ...osPayload,
-        frameReserved: canBatchReserve,
-      });
-
-      if (canBatchReserve && stockFrame) {
-        batch.update(doc(db, 'shops', shop.id, 'products', stockFrame.id), {
-          reservedQty: (stockFrame.reservedQty || 0) + 1,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await batch.commit();
-      loadOrderObjIntoCart({ id: osId, ...(osPayload as unknown as Omit<ServiceOrder, 'id'>) });
-      setOsFrameProductId('');
-      setOsFrameDesc('');
-      setOsLensDesc('');
-      setOsIsSolarNoRx(false);
-      setOsTotal('0');
-      setOsDeposit('0');
-      notify(`${orderNumber} adicionada e enviada para o Fechamento da Venda!`);
-    } catch (error) {
-      notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/serviceOrders`);
-    } finally {
-      setSavingQuickOS(false);
-      quickOSLockRef.current = false;
-    }
+    playBeepTone(false);
+    notify(`Código/SKU "${searchTerm.trim()}" não encontrado no estoque.`, 'error');
   };
 
   const handleSelectEmployeeForSale = (empId: string) => {
@@ -877,9 +845,57 @@ export const PosFinanceView: React.FC<Props> = ({
     setCustomCommRate('');
   };
 
-  const subtotal = cart.reduce((acc, i) => acc + i.price * i.qty, 0);
+  const handleEmbeddedSuggestPrice = (suggestedPrice: number) => {
+    setOsPriceInput((prev) => {
+      const current = Number(prev) || 0;
+      return current === 0 ? String(suggestedPrice) : prev;
+    });
+  };
+
+  const resetEmbeddedOsFields = () => {
+    setOsPriceInput('0');
+    setOsDepositInput('0');
+    setOsChargeFullNow(false);
+    setOsDueDate(addDaysISO(4));
+    setOsInitialStatus('orcamento');
+    setOsNotes('');
+    setShowOsExtras(false);
+  };
+
+  const isEmbeddedOsMode = launchMode === 'nova_os' && !selectedOSId;
+  const osGrossNum = isEmbeddedOsMode ? Math.max(0, Number(osPriceInput) || 0) : 0;
+  const extraCartItems = isEmbeddedOsMode
+    ? cart.filter((i) => !i.id.startsWith('os_'))
+    : cart;
+  const extraSubtotal = extraCartItems.reduce((acc, i) => acc + i.price * i.qty, 0);
+  const cartSubtotal = cart.reduce((acc, i) => acc + i.price * i.qty, 0);
+  const subtotal = isEmbeddedOsMode ? osGrossNum + extraSubtotal : cartSubtotal;
   const discountValue = Math.max(0, Number(discount) || 0);
-  const finalTotal = Math.max(0, subtotal - discountValue);
+  const netTotal = Math.max(0, subtotal - discountValue);
+
+  const osDiscountShare =
+    isEmbeddedOsMode && subtotal > 0 && osGrossNum > 0
+      ? extraSubtotal === 0
+        ? discountValue
+        : Number(((discountValue * osGrossNum) / subtotal).toFixed(2))
+      : 0;
+  const osNetTotal = isEmbeddedOsMode ? Math.max(0, osGrossNum - osDiscountShare) : 0;
+  const extraNetTotal = isEmbeddedOsMode ? Math.max(0, netTotal - osNetTotal) : netTotal;
+
+  const osDepositNum = isEmbeddedOsMode
+    ? Math.min(osNetTotal, Math.max(0, Number(osDepositInput) || 0))
+    : 0;
+  const hasPartialDeposit =
+    isEmbeddedOsMode && osDepositNum > 0 && osDepositNum < osNetTotal;
+  const finalTotal =
+    hasPartialDeposit && !osChargeFullNow
+      ? Number((osDepositNum + extraNetTotal).toFixed(2))
+      : netTotal;
+  const remainingOsBalance =
+    hasPartialDeposit && !osChargeFullNow
+      ? Math.max(0, Number((osNetTotal - osDepositNum).toFixed(2)))
+      : 0;
+
   const cashReceivedNum = Number(cashReceived) || 0;
   const trocoAmount = Math.max(0, cashReceivedNum - finalTotal);
 
@@ -971,8 +987,69 @@ export const PosFinanceView: React.FC<Props> = ({
     }
   };
 
+  const buildEmbeddedOrderParams = (
+    mode: 'quote' | 'close_sale'
+  ): EmbeddedOrderCheckoutParams => ({
+    mode,
+    osGrossSubtotal: osGrossNum,
+    discountAmount: discountValue,
+    depositAmount: osDepositNum,
+    chargeFullAmount: osChargeFullNow,
+    paymentMethod,
+    installmentsCount,
+    dueDate: osDueDate || addDaysISO(4),
+    status: osInitialStatus,
+    orderNotes: osNotes,
+    storeId: defaultStoreId,
+    sellerId: selectedSeller?.id || '',
+    commissionRate,
+    fiscalType,
+    managerDiscountOverride,
+    extraCartItems: extraCartItems.map((i) => ({
+      id: i.id,
+      productId: i.productId,
+      name: i.name,
+      price: i.price,
+      qty: i.qty,
+    })),
+    salesCount: sales.length,
+    existingSaleNumbers: sales.map((s) => s.saleNumber),
+    openCashRegister: openCashRegister || undefined,
+    onSaleCompleted: (createdSale) => {
+      setCart([]);
+      resetEmbeddedOsFields();
+      setSelectedPromoId('');
+      setDiscount('0');
+      setManagerDiscountOverride(false);
+      setCashReceived('');
+      setCustomCommRate('');
+      setReceiptSale(createdSale);
+    },
+    onQuoteCompleted: (createdOrder) => {
+      setCustomerId(createdOrder.customerId);
+      resetEmbeddedOsFields();
+      setSelectedPromoId('');
+      setDiscount('0');
+      setManagerDiscountOverride(false);
+    },
+  });
+
+  const handleSaveEmbeddedQuote = async () => {
+    if (embeddedSaving || saving) return;
+    await embeddedActionRef.current?.(buildEmbeddedOrderParams('quote'));
+  };
+
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      isEmbeddedOsMode &&
+      (osDraft.hasContent || osGrossNum > 0 || cart.length === 0)
+    ) {
+      if (embeddedSaving || saving) return;
+      await embeddedActionRef.current?.(buildEmbeddedOrderParams('close_sale'));
+      return;
+    }
+
     if (checkoutLockRef.current || cart.length === 0) return;
 
     if (!discountCheck.ok) {
@@ -1005,6 +1082,8 @@ export const PosFinanceView: React.FC<Props> = ({
     const count = supportsInstallments
       ? Math.max(1, Math.min(12, installmentsCount))
       : 1;
+
+    const batchOps: BatchOperationDebugInfo[] = [];
 
     checkoutLockRef.current = true;
     setSaving(true);
@@ -1042,6 +1121,11 @@ export const PosFinanceView: React.FC<Props> = ({
         updatedAt: serverTimestamp(),
       };
 
+      batchOps.push({
+        operation: 'create',
+        collection: 'sales',
+        path: `shops/${shop.id}/sales/${saleId}`,
+      });
       batch.set(doc(db, 'shops', shop.id, 'sales', saleId), salePayload);
 
       // Agrega baixas de estoque uma única vez e libera reserva da O.S. quando aplicável
@@ -1066,6 +1150,11 @@ export const PosFinanceView: React.FC<Props> = ({
         if (!prod || !prod.createdAt || !prod.barcode || !prod.sku || !prod.storeId) return;
         const releaseReserved =
           linkedOS?.frameProductId === prod.id && linkedOS.frameReserved ? 1 : 0;
+        batchOps.push({
+          operation: 'update',
+          collection: 'products',
+          path: `shops/${shop.id}/products/${prod.id}`,
+        });
         if (releaseReserved > 0) {
           batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
             stockQty: Math.max(0, prod.stockQty - qtyToDeduct),
@@ -1089,6 +1178,11 @@ export const PosFinanceView: React.FC<Props> = ({
           linkedOS.status === 'lente_chegou'
             ? 'montagem'
             : linkedOS.status;
+        batchOps.push({
+          operation: 'update',
+          collection: 'serviceOrders',
+          path: `shops/${shop.id}/serviceOrders/${linkedOS.id}`,
+        });
         batch.update(doc(db, 'shops', shop.id, 'serviceOrders', linkedOS.id), {
           depositAmount: Math.min(linkedOS.totalAmount, linkedOS.depositAmount + finalTotal),
           paymentRecorded: true,
@@ -1110,9 +1204,16 @@ export const PosFinanceView: React.FC<Props> = ({
       // Atualiza sessão de caixa aberta
       if (openCashRegister) {
         const isCash = paymentMethod === 'dinheiro';
+        batchOps.push({
+          operation: 'update',
+          collection: 'cashRegisters',
+          path: `shops/${shop.id}/cashRegisters/${openCashRegister.id}`,
+        });
         batch.update(doc(db, 'shops', shop.id, 'cashRegisters', openCashRegister.id), {
-          cashSalesTotal: openCashRegister.cashSalesTotal + (isCash ? finalTotal : 0),
-          pixCardTotal: openCashRegister.pixCardTotal + (!isCash ? finalTotal : 0),
+          cashSalesTotal:
+            (Number(openCashRegister.cashSalesTotal) || 0) + (isCash ? finalTotal : 0),
+          pixCardTotal:
+            (Number(openCashRegister.pixCardTotal) || 0) + (!isCash ? finalTotal : 0),
           updatedAt: serverTimestamp(),
         });
       }
@@ -1126,6 +1227,11 @@ export const PosFinanceView: React.FC<Props> = ({
             idx === count
               ? Number((finalTotal - baseAmt * (count - 1)).toFixed(2))
               : baseAmt;
+          batchOps.push({
+            operation: 'create',
+            collection: 'installments',
+            path: `shops/${shop.id}/installments/${instId}`,
+          });
           batch.set(doc(db, 'shops', shop.id, 'installments', instId), {
             ownerId: uid,
             saleId,
@@ -1174,7 +1280,23 @@ export const PosFinanceView: React.FC<Props> = ({
       setReceiptSale({ id: saleId, ...(salePayload as unknown as Omit<Sale, 'id'>) });
     } catch (error) {
       notify(getFriendlyFirestoreError(error), 'error');
-      logFirestoreError(error, OperationType.WRITE, `shops/${shop.id}/sales`);
+      const collectionsSummary = Array.from(new Set(batchOps.map((b) => b.collection))).join(', ');
+      logFirestoreError(
+        error,
+        OperationType.WRITE,
+        collectionsSummary ? `shops/${shop.id}/[${collectionsSummary}]` : `shops/${shop.id}/sales`,
+        {
+          batchOperations: batchOps,
+          payloadSummary: {
+            paymentMethod,
+            installmentsCount: count,
+            fiscalType,
+            hasLinkedOS: Boolean(linkedOS),
+            hasOpenCashRegister: Boolean(openCashRegister),
+            cartItemsCount: cart.length,
+          },
+        }
+      );
     } finally {
       setSaving(false);
       checkoutLockRef.current = false;
@@ -1751,20 +1873,20 @@ export const PosFinanceView: React.FC<Props> = ({
 
   return (
     <div className="space-y-6 ideal-pop">
-      {/* Cabeçalho unificado Caixa e Financeiro */}
+      {/* Cabeçalho unificado Vendas, Caixa e Financeiro */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 no-print">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">
-            Caixa, Financeiro e Auditoria
+            Vendas &amp; Caixa (PDV)
           </h1>
           <p className="text-sm text-slate-400">
-            Abertura/fechamento de caixa, vendas e OS, crediário, contas a pagar, comissões e auditoria.
+            Cliente, lançamento de O.S. ou produtos e fechamento no caixa em uma única tela.
           </p>
         </div>
 
         <div className="flex items-center gap-1 p-1 tech-surface border border-[#D4AF37]/20 rounded-lg overflow-x-auto w-fit max-w-full">
           {[
-            { id: 'pdv', label: 'Caixa (PDV)' },
+            { id: 'pdv', label: 'Vendas / Caixa (PDV)' },
             { id: 'bip', label: 'Leitor Bip' },
             { id: 'crediario', label: 'Receber / Carnê' },
             { id: 'pagar', label: 'Contas a Pagar' },
@@ -1815,6 +1937,7 @@ export const PosFinanceView: React.FC<Props> = ({
                   type="button"
                   onClick={() => {
                     setSubTab('pdv');
+                    switchLaunchMode('produtos');
                     onNavigateTab?.('pdv');
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
@@ -2071,6 +2194,7 @@ export const PosFinanceView: React.FC<Props> = ({
                     type="button"
                     onClick={() => {
                       setSubTab('pdv');
+                      switchLaunchMode('produtos');
                       onNavigateTab?.('pdv');
                     }}
                     className="w-full py-2.5 tech-btn-gold text-xs font-semibold rounded-lg cursor-pointer inline-flex items-center justify-center gap-2"
@@ -2137,11 +2261,11 @@ export const PosFinanceView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* ABA 1: CAIXA DIÁRIO + FICHEIRO + ADICIONAR O.S. + FECHAMENTO */}
+      {/* ABA 1: UNIFICADA — CAIXA DIÁRIO + ATENDIMENTO (CLIENTE + NOVA O.S. / PRODUTOS / O.S. ABERTAS) + CAIXA (PDV) */}
       {subTab === 'pdv' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Barra de Controle de Caixa Diário */}
-          <div className="tech-surface border border-[#D4AF37]/20 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="tech-surface border border-[#D4AF37]/20 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <div
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold ${
@@ -2171,7 +2295,7 @@ export const PosFinanceView: React.FC<Props> = ({
                 </div>
               ) : (
                 <span className="text-slate-400">
-                  Abra o caixa do turno para somar entradas em dinheiro, Pix e cartão automaticamente.
+                  Abra o caixa do turno para somar entradas automaticamente.
                 </span>
               )}
             </div>
@@ -2202,521 +2326,830 @@ export const PosFinanceView: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Coluna Esquerda: Cadastro & Ficheiro de Clientes */}
-            <div className="lg:col-span-7">
-              <CustomerDossierPanel
-                uid={uid}
-                shop={shop}
-                stores={stores}
-                customers={customers}
-                prescriptions={prescriptions}
-                customerDocuments={customerDocuments}
-                sales={sales}
-                orders={orders}
-                activeStoreId={activeStoreId}
-                selectedCustomerId={customerId}
-                onSelectCustomerId={setCustomerId}
-                showCustomerSelectorAndForm={true}
-              />
-            </div>
-
-            {/* Coluna Direita: 1. Adicionar O.S. -> 2. Fechamento da Venda */}
-            <div className="lg:col-span-5 space-y-6">
-              <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-4">
+          {/* Tela Única Minimalista: Atendimento (Esquerda) + Caixa PDV Sempre Visível (Direita) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Coluna Esquerda: 1. Cliente -> 2. Lançar (Nova O.S. | Produtos / Bip | O.S. Abertas) */}
+            <div className="lg:col-span-7 space-y-4">
+              {/* 1 · Cliente (fonte única sincronizada com O.S. e Caixa) */}
+              <section className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <ClipboardPlus className="w-4 h-4 text-[#F5C451] shrink-0" />
-                      <h2 className="font-display text-base font-semibold text-white">
-                        Adicionar O.S.
-                      </h2>
-                    </div>
-                    <p className="text-xs text-slate-400 truncate mt-0.5">
-                      {selectedCustomerObj
-                        ? `Cliente: ${selectedCustomerObj.name}`
-                        : 'Crie um pedido rápido antes de fechar a venda'}
-                    </p>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-2 py-0.5 text-[11px] font-mono font-bold rounded bg-[#F5C451]/15 text-[#F5C451] border border-[#F5C451]/30">
+                      1
+                    </span>
+                    <h2 className="font-display text-sm font-semibold text-white">Cliente</h2>
+                    {selectedCustomerObj && (
+                      <span className="text-xs text-slate-400 truncate hidden sm:inline">
+                        · {selectedCustomerObj.phone || 'Sem WhatsApp'}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {selectedCustomerObj && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomerDossier((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                          showCustomerDossier
+                            ? 'tech-nav-active border-[#F5C451] font-semibold'
+                            : 'bg-white/[0.04] border-[#D4AF37]/25 text-slate-200 hover:text-white'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Ficha ({selectedCustomerDocsCount})</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setShowFullOSModal(true)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.04] border border-[#D4AF37]/20 rounded-lg hover:border-[#F5C451]/50 hover:text-[#F5C451] cursor-pointer whitespace-nowrap ideal-pill-pop"
+                      onClick={() => {
+                        if (!showInlineNewCustomer && pdvCustomerSearch.trim() && !newCustName.trim()) {
+                          const term = pdvCustomerSearch.trim();
+                          const digits = term.replace(/\D/g, '');
+                          if (digits.length >= 8 && digits.length === term.replace(/[\s()+-]/g, '').length) {
+                            setNewCustPhone(term);
+                          } else if (!/^\d+$/.test(term)) {
+                            setNewCustName(term);
+                          }
+                        }
+                        setShowInlineNewCustomer((v) => !v);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer whitespace-nowrap ${
+                        showInlineNewCustomer
+                          ? 'bg-white/[0.06] border-[#D4AF37]/40 text-white'
+                          : 'bg-[#F5C451]/12 border-[#F5C451]/35 text-[#F5C451] hover:bg-[#F5C451]/20'
+                      }`}
                     >
-                      O.S. Completa
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowQuickOSCard((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
-                    >
-                      <span>{showQuickOSCard ? 'Fechar' : '+ Criar O.S. rápida'}</span>
-                      {showQuickOSCard ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>{showInlineNewCustomer ? 'Cancelar' : 'Novo'}</span>
                     </button>
                   </div>
                 </div>
 
-                {showQuickOSCard && (
-                  <div className="space-y-3 pt-3 border-t border-[#D4AF37]/20">
-                    <div className="grid sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Cliente da O.S. *
-                        </label>
-                        <select
-                          value={customerId}
-                          onChange={(e) => setCustomerId(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                        >
-                          <option value="">Selecionar cliente...</option>
-                          {customers.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Receita vinculada {!osIsSolarNoRx ? '*' : ''}
-                        </label>
-                        <select
-                          value={osRxId}
-                          onChange={(e) => setOsRxId(e.target.value)}
-                          disabled={osIsSolarNoRx || selectedCustomerRxList.length === 0}
-                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451] disabled:opacity-50"
-                        >
-                          {selectedCustomerRxList.length === 0 ? (
-                            <option value="">Sem receita cadastrada</option>
-                          ) : (
-                            <>
-                              <option value="">Selecionar receita...</option>
-                              {selectedCustomerRxList.map((rx) => (
-                                <option key={rx.id} value={rx.id}>
-                                  {formatDateBR(rx.examDate)} · OD {rx.odEsf} / OE {rx.oeEsf}
-                                </option>
-                              ))}
-                            </>
-                          )}
-                        </select>
-                      </div>
-                    </div>
-
-                    <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                {!showInlineNewCustomer ? (
+                  <div className="grid sm:grid-cols-12 gap-2">
+                    <div className="sm:col-span-5 relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
-                        type="checkbox"
-                        checked={osIsSolarNoRx}
-                        onChange={(e) => setOsIsSolarNoRx(e.target.checked)}
-                        className="accent-[#F5C451]"
+                        type="text"
+                        value={pdvCustomerSearch}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPdvCustomerSearch(val);
+                          const q = val.trim().toLowerCase();
+                          const digits = val.replace(/\D/g, '');
+                          if (q) {
+                            const match = customers.find(
+                              (c) =>
+                                c.name.toLowerCase().includes(q) ||
+                                (c.cpf || '').toLowerCase().includes(q) ||
+                                c.phone.toLowerCase().includes(q) ||
+                                (digits.length >= 2 &&
+                                  ((c.cpf || '').replace(/\D/g, '').includes(digits) ||
+                                    c.phone.replace(/\D/g, '').includes(digits)))
+                            );
+                            if (match) setCustomerId(match.id);
+                          }
+                        }}
+                        placeholder="Buscar nome, CPF ou WhatsApp..."
+                        aria-label="Buscar cliente"
+                        className="w-full pl-8 pr-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                       />
-                      <span>Óculos Solar sem Grau (dispensa receita obrigatória)</span>
-                    </label>
+                    </div>
+                    <div className="sm:col-span-7">
+                      <select
+                        value={customerId}
+                        onChange={(e) => setCustomerId(e.target.value)}
+                        aria-label="Selecionar cliente"
+                        className="w-full px-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      >
+                        <option value="">Consumidor Balcão ({pdvFilteredCustomers.length} clientes)</option>
+                        {pdvFilteredCustomers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} · {c.phone || c.cpf || 'Sem contato'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleSaveInlineCustomer}
+                    noValidate
+                    className="tech-inset border border-[#D4AF37]/25 rounded-lg p-3 space-y-2.5 ideal-pop"
+                  >
+                    <div className="grid sm:grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        required
+                        maxLength={100}
+                        value={newCustName}
+                        onChange={(e) => setNewCustName(e.target.value)}
+                        placeholder="Nome completo *"
+                        aria-label="Nome completo do cliente"
+                        className="sm:col-span-5 px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      />
+                      <input
+                        type="text"
+                        required
+                        maxLength={24}
+                        value={newCustPhone}
+                        onChange={(e) => setNewCustPhone(e.target.value)}
+                        placeholder="WhatsApp com DDD *"
+                        aria-label="WhatsApp com DDD"
+                        className="sm:col-span-4 px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      />
+                      <input
+                        type="date"
+                        required
+                        value={newCustBirth}
+                        onChange={(e) => setNewCustBirth(e.target.value)}
+                        aria-label="Data de nascimento"
+                        title="Data de nascimento *"
+                        className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={newCustConvenio}
+                        onChange={(e) => setNewCustConvenio(e.target.value)}
+                        placeholder="Convênio (opcional)"
+                        aria-label="Convênio"
+                        className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingInlineCust}
+                        className="px-3.5 py-1.5 text-xs font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        {savingInlineCust ? 'Salvando...' : 'Salvar e Selecionar'}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
-                    <div className="grid sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Armação do estoque (opcional)
-                        </label>
-                        <select
-                          value={osFrameProductId}
-                          onChange={(e) => handleSelectOSFrame(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                        >
-                          <option value="">Selecionar ou digitar...</option>
-                          {framesForOS.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.name} · {formatBRL(f.salePrice)} (Disp. {getAvailableProductQty(f)})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                {showCustomerDossier && selectedCustomerObj && (
+                  <div className="pt-1 ideal-pop">
+                    <CustomerDossierPanel
+                      uid={uid}
+                      shop={shop}
+                      stores={stores}
+                      customers={customers}
+                      prescriptions={prescriptions}
+                      customerDocuments={customerDocuments}
+                      sales={sales}
+                      orders={orders}
+                      activeStoreId={activeStoreId}
+                      selectedCustomerId={customerId}
+                      onSelectCustomerId={setCustomerId}
+                      showCustomerSelectorAndForm={false}
+                    />
+                  </div>
+                )}
+              </section>
 
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Descrição da armação *
-                        </label>
+              {/* 2 · O que lançar (Nova O.S. | Produtos / Bip | O.S. Abertas) */}
+              <section className="space-y-3">
+                <div className="tech-surface border border-[#D4AF37]/20 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 text-[11px] font-mono font-bold rounded bg-[#F5C451]/15 text-[#F5C451] border border-[#F5C451]/30">
+                      2
+                    </span>
+                    <h2 className="font-display text-sm font-semibold text-white">Lançamento</h2>
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 tech-inset border border-[#D4AF37]/20 rounded-lg overflow-x-auto max-w-full">
+                    <button
+                      type="button"
+                      onClick={() => switchLaunchMode('nova_os')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
+                        launchMode === 'nova_os'
+                          ? 'tech-nav-active border border-[#F5C451] font-semibold'
+                          : 'text-slate-300 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      <ClipboardPlus className="w-3.5 h-3.5" />
+                      <span>Nova O.S.</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => switchLaunchMode('produtos')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
+                        launchMode === 'produtos'
+                          ? 'tech-nav-active border border-[#F5C451] font-semibold'
+                          : 'text-slate-300 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      <Barcode className="w-3.5 h-3.5" />
+                      <span>Produtos / Bip</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => switchLaunchMode('os_abertas')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
+                        launchMode === 'os_abertas'
+                          ? 'tech-nav-active border border-[#F5C451] font-semibold'
+                          : 'text-slate-300 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      <span>O.S. Abertas ({unpaidOpenOrders.length})</span>
+                    </button>
+                  </div>
+                </div>
+
+                {launchMode === 'nova_os' && (
+                  <NewOrderWorkbench
+                    uid={uid}
+                    shop={shop}
+                    stores={stores}
+                    staff={staff}
+                    activeStaff={activeStaff}
+                    customers={customers}
+                    prescriptions={prescriptions}
+                    products={products}
+                    ordersCount={orders.length}
+                    existingOrderNumbers={orders.map((o) => o.orderNumber)}
+                    activeStoreId={activeStoreId}
+                    initialCustomer={selectedCustomerObj}
+                    initialPrescription={selectedCustomerRxList[0] || null}
+                    isHomeView
+                    embeddedInPOS
+                    externalCustomerId={customerId}
+                    externalSellerId={sellerId}
+                    onExternalSellerChange={(sid) => handleSelectEmployeeForSale(sid)}
+                    embeddedActionRef={embeddedActionRef}
+                    onEmbeddedDraftChange={setOsDraft}
+                    onEmbeddedSuggestPrice={handleEmbeddedSuggestPrice}
+                    onEmbeddedSavingChange={setEmbeddedSaving}
+                    onLogAudit={onLogAudit}
+                    onCancel={() => onNavigateTab?.('os')}
+                    onCreated={(createdOrder) => {
+                      setCustomerId(createdOrder.customerId);
+                    }}
+                    onSendCreatedToPOS={(createdOrder) => {
+                      loadOrderObjIntoCart(createdOrder);
+                    }}
+                  />
+                )}
+
+                {launchMode === 'produtos' && (
+                  <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-3 ideal-pop">
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <Barcode className="w-4 h-4 text-[#F5C451] absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
+                          ref={pdvBarcodeInputRef}
                           type="text"
-                          maxLength={120}
-                          value={osFrameDesc}
-                          onChange={(e) => setOsFrameDesc(e.target.value)}
-                          placeholder="Ex.: Acetato Tartaruga 52mm"
-                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                          value={searchTerm}
+                          onChange={(e) => setSearchTerm(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handlePdvBarcodeSubmit();
+                            }
+                          }}
+                          placeholder="Bipe o código de barras, SKU ou busque o produto..."
+                          className="w-full pl-9 pr-3 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:font-sans placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
                       </div>
+                      <button
+                        type="button"
+                        onClick={handlePdvBarcodeSubmit}
+                        className="px-3.5 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer shrink-0"
+                      >
+                        Bip
+                      </button>
                     </div>
 
-                    <div className="grid sm:grid-cols-12 gap-2.5">
-                      <div className="sm:col-span-7">
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Lente oftálmica e tratamentos *
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={160}
-                          value={osLensDesc}
-                          onChange={(e) => setOsLensDesc(e.target.value)}
-                          placeholder="Ex.: Multifocal Digital 1.67 + AR"
-                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                        />
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                        <button
+                          type="button"
+                          onClick={() => setPdvCategory('all')}
+                          className={`px-2.5 py-1 text-[11px] font-medium rounded-md whitespace-nowrap cursor-pointer border ${
+                            pdvCategory === 'all'
+                              ? 'tech-nav-active border-[#F5C451] font-semibold'
+                              : 'text-slate-300 hover:text-white border-transparent'
+                          }`}
+                        >
+                          Todos
+                        </button>
+                        {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setPdvCategory(k as ProductCategory)}
+                            className={`px-2.5 py-1 text-[11px] font-medium rounded-md whitespace-nowrap cursor-pointer border ${
+                              pdvCategory === k
+                                ? 'tech-nav-active border-[#F5C451] font-semibold'
+                                : 'text-slate-300 hover:text-white border-transparent'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
                       </div>
 
-                      <div className="sm:col-span-5">
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Montagem / Lab
-                        </label>
-                        <select
-                          value={osAssemblyType}
-                          onChange={(e) => setOsAssemblyType(e.target.value as AssemblyType)}
-                          className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                        >
-                          <option value="montagem_propria">Oficina Própria</option>
-                          <option value="lab_externo">Lab Externo</option>
-                        </select>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomItem((v) => !v)}
+                        className="text-xs font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
+                      >
+                        {showCustomItem ? 'Fechar item avulso' : '+ Item / Serviço avulso'}
+                      </button>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Total O.S. (R$)
-                        </label>
+                    {showCustomItem && (
+                      <div className="grid sm:grid-cols-12 gap-2 p-3 tech-inset border border-[#D4AF37]/20 rounded-lg ideal-pop">
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={customItemName}
+                          onChange={(e) => setCustomItemName(e.target.value)}
+                          placeholder="Ex.: Ajuste de haste / Solda simples"
+                          className="sm:col-span-6 px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                        />
                         <input
                           type="number"
-                          min="0"
+                          min="0.01"
                           step="0.01"
-                          value={osTotal}
-                          onChange={(e) => setOsTotal(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451] tabular-nums"
+                          value={customItemPrice}
+                          onChange={(e) => setCustomItemPrice(e.target.value)}
+                          placeholder="Valor (R$)"
+                          className="sm:col-span-3 px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
+                        <button
+                          type="button"
+                          onClick={handleAddCustomItem}
+                          className="sm:col-span-3 px-3 py-1.5 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          Incluir
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="divide-y divide-white/10 max-h-[420px] overflow-y-auto">
+                      {scopedProducts.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-slate-400">
+                          Nenhum produto encontrado.
+                        </p>
+                      ) : (
+                        scopedProducts.map((p) => {
+                          const avail = getAvailableProductQty(p);
+                          return (
+                            <div
+                              key={p.id}
+                              className="py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.04] px-2 rounded-lg transition-colors"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                  {p.name}
+                                </p>
+                                <p className="text-[11px] font-mono text-slate-400 tabular-nums truncate">
+                                  {p.sku} · {p.barcode} · Disp.: {avail} un.
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span className="font-mono text-xs sm:text-sm font-bold text-[#F5C451] tabular-nums">
+                                  {formatBRL(p.salePrice)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => addProductToCart(p, false)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Caixa</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {launchMode === 'os_abertas' && (
+                  <div className="tech-surface border border-[#D4AF37]/20 rounded-xl p-4 space-y-3 ideal-pop">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={openOrderSearch}
+                        onChange={(e) => setOpenOrderSearch(e.target.value)}
+                        placeholder="Filtrar O.S. em aberto por número, cliente ou armação..."
+                        className="w-full pl-8 pr-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      />
+                    </div>
+
+                    <div className="divide-y divide-white/10 max-h-[440px] overflow-y-auto">
+                      {unpaidOpenOrders.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-slate-400">
+                          Nenhuma O.S. em aberto aguardando recebimento.
+                        </p>
+                      ) : (
+                        unpaidOpenOrders.map((os) => {
+                          const remaining = Math.max(0, os.totalAmount - os.depositAmount);
+                          const isLoaded = selectedOSId === os.id;
+                          return (
+                            <div
+                              key={os.id}
+                              className="py-2.5 px-2 flex items-center justify-between gap-3 hover:bg-white/[0.04] rounded-lg"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  <span className="font-mono text-[#F5C451]">{os.orderNumber}</span> ·{' '}
+                                  {os.customerName}
+                                </p>
+                                <p className="text-[11px] text-slate-400 truncate">
+                                  {os.frameDescription} + {os.lensDescription}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <div className="text-right font-mono tabular-nums">
+                                  <p className="text-xs font-bold text-[#F5C451]">
+                                    {formatBRL(remaining > 0 ? remaining : os.totalAmount)}
+                                  </p>
+                                  {os.depositAmount > 0 && (
+                                    <p className="text-[10px] text-slate-400">
+                                      Total {formatBRL(os.totalAmount)}
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => loadOrderObjIntoCart(os, false)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
+                                    isLoaded
+                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                                      : 'tech-btn-gold'
+                                  }`}
+                                >
+                                  <span>{isLoaded ? 'No Caixa' : 'Receber'}</span>
+                                  {!isLoaded && <ArrowRight className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Coluna Direita: Caixa (PDV) · Fechamento Sempre Visível */}
+            <aside className="lg:col-span-5 lg:sticky lg:top-20">
+              <form
+                onSubmit={handleCheckout}
+                noValidate
+                className="tech-surface tech-reticle border border-[#D4AF37]/25 rounded-xl p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#D4AF37]/20">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ShoppingCart className="w-4 h-4 text-[#F5C451] shrink-0" />
+                    <h2 className="font-display text-base font-semibold text-white truncate">
+                      Caixa (PDV)
+                    </h2>
+                  </div>
+                  <span className="text-xs text-slate-300 truncate max-w-[55%]">
+                    {selectedCustomerObj ? (
+                      <strong className="text-[#F5C451]">{selectedCustomerObj.name}</strong>
+                    ) : (
+                      'Consumidor Balcão'
+                    )}
+                  </span>
+                </div>
+
+                {/* Bloco Unificado: O.S. (Valor, Entrada e Entrega) + Itens Avulsos */}
+                {isEmbeddedOsMode ? (
+                  <div className="space-y-3">
+                    <div className="tech-inset border border-[#D4AF37]/25 rounded-lg p-3 space-y-3">
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-semibold text-white truncate">
+                            {osDraft.isCustomerFrame
+                              ? 'Armação própria do cliente'
+                              : osDraft.frameDescription || 'Armação não informada'}
+                          </p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {osDraft.isSolarNoRx
+                              ? 'Óculos Solar sem Grau'
+                              : osDraft.lensDescription || 'Lente não informada'}
+                          </p>
+                        </div>
+                        <span className="font-mono text-xs font-bold text-[#F5C451] tabular-nums shrink-0">
+                          {formatBRL(osNetTotal)}
+                        </span>
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Entrada (R$)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={osDeposit}
-                          onChange={(e) => setOsDeposit(e.target.value)}
-                          className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451] tabular-nums"
-                        />
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                            Valor da O.S. (R$) *
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={osPriceInput}
+                            onChange={(e) => setOsPriceInput(e.target.value)}
+                            aria-label="Valor da O.S."
+                            className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#F5C451]/45 text-white rounded-lg focus:outline-none focus:border-[#F5C451] tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                            Entrada hoje (R$)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={osDepositInput}
+                            onChange={(e) => {
+                              setOsDepositInput(e.target.value);
+                              setOsChargeFullNow(false);
+                            }}
+                            aria-label="Entrada hoje"
+                            className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451] tabular-nums"
+                          />
+                        </div>
                       </div>
 
+                      {hasPartialDeposit && (
+                        <div className="px-2.5 py-2 rounded-lg bg-[#F5C451]/[0.08] border border-[#F5C451]/35 text-[11px] flex items-center justify-between gap-2">
+                          <span className="text-amber-200 tabular-nums">
+                            {osChargeFullNow
+                              ? `Cobrando completo (${formatBRL(osNetTotal)})`
+                              : `Entrada ${formatBRL(osDepositNum)} · Restam ${formatBRL(osNetTotal - osDepositNum)}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setOsChargeFullNow((v) => !v)}
+                            className="px-2 py-1 font-semibold text-[#F5C451] bg-[#050506] border border-[#F5C451]/45 rounded hover:bg-[#F5C451]/15 cursor-pointer shrink-0"
+                          >
+                            {osChargeFullNow ? 'Só entrada' : 'Valor completo'}
+                          </button>
+                        </div>
+                      )}
+
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                          Previsão entrega
-                        </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-medium text-slate-300">
+                            Entrega prevista
+                          </label>
+                          <div className="flex items-center gap-2 text-[11px]">
+                            {[
+                              { label: 'Hoje', days: 0 },
+                              { label: '+2d', days: 2 },
+                              { label: '+4d', days: 4 },
+                              { label: '+7d', days: 7 },
+                            ].map((d) => {
+                              const iso = addDaysISO(d.days);
+                              return (
+                                <button
+                                  key={d.label}
+                                  type="button"
+                                  onClick={() => setOsDueDate(iso)}
+                                  className={`cursor-pointer ${
+                                    osDueDate === iso
+                                      ? 'text-[#F5C451] font-semibold'
+                                      : 'text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  {d.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                         <input
                           type="date"
                           value={osDueDate}
                           onChange={(e) => setOsDueDate(e.target.value)}
-                          className="w-full px-2 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                          aria-label="Data de entrega prevista"
+                          className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
                       </div>
-                    </div>
 
-                    <button
-                      type="button"
-                      onClick={handleQuickCreateOS}
-                      disabled={savingQuickOS}
-                      className="w-full py-2.5 text-xs font-semibold text-[#F5C451] bg-[#F5C451]/12 border border-[#F5C451]/35 rounded-lg hover:bg-[#F5C451]/20 disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-2 ideal-pill-pop"
-                    >
-                      <ClipboardPlus className="w-3.5 h-3.5 text-[#F5C451]" />
-                      <span>
-                        {savingQuickOS
-                          ? 'Gravando O.S...'
-                          : 'Adicionar O.S. (Reservar Armação) e Enviar ao Caixa'}
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Fechamento da Venda */}
-              <form
-                onSubmit={handleCheckout}
-                noValidate
-                className="tech-surface tech-reticle border border-[#D4AF37]/20 rounded-xl p-5 space-y-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-semibold text-white">
-                    Fechamento da Venda
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('comissoes')}
-                    className="text-xs font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
-                  >
-                    Ver comissões da equipe
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex gap-1.5">
-                    <div className="relative flex-1">
-                      <Barcode className="w-3.5 h-3.5 text-[#F5C451] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={quickCheckoutBarcode}
-                        onChange={(e) => setQuickCheckoutBarcode(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleQuickCheckoutBarcodeSubmit();
-                          }
-                        }}
-                        placeholder="Bipar código de barras ou SKU rápido..."
-                        className="w-full pl-8 pr-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleQuickCheckoutBarcodeSubmit}
-                      className="px-3 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
-                    >
-                      Adicionar
-                    </button>
-                  </div>
-
-                  <select
-                    value={selectedOSId}
-                    onChange={(e) => loadOSIntoCart(e.target.value)}
-                    aria-label="Importar Ordem de Serviço"
-                    className="w-full px-3 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                  >
-                    <option value="">Importar Ordem de Serviço para recebimento...</option>
-                    {orders
-                      .filter((o) => o.status !== 'cancelado')
-                      .map((o) => {
-                        const alreadyPaid = isOrderPaidInFinance(o, sales);
-                        const remaining = Math.max(0, o.totalAmount - o.depositAmount);
-                        return (
-                          <option key={o.id} value={o.id} disabled={alreadyPaid}>
-                            {o.orderNumber} · {o.customerName} · Completo {formatBRL(o.totalAmount)}
-                            {o.depositAmount > 0 ? ` (Saldo ${formatBRL(remaining)})` : ''}
-                            {alreadyPaid ? ' [Já paga no Caixa]' : ''}
-                          </option>
-                        );
-                      })}
-                  </select>
-
-                  {(() => {
-                    const activeLinkedOS = selectedOSId
-                      ? orders.find((o) => o.id === selectedOSId)
-                      : undefined;
-                    if (!activeLinkedOS) return null;
-                    const remaining = Math.max(
-                      0,
-                      activeLinkedOS.totalAmount - activeLinkedOS.depositAmount
-                    );
-                    return (
-                      <div className="p-2.5 rounded-lg bg-[#F5C451]/[0.08] border border-[#F5C451]/35 text-xs space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
-                          <span className="text-slate-300">
-                            O.S. {activeLinkedOS.orderNumber} · Valor completo:{' '}
-                            <strong className="text-[#F5C451]">
-                              {formatBRL(activeLinkedOS.totalAmount)}
-                            </strong>
-                          </span>
-                          {activeLinkedOS.depositAmount > 0 && (
-                            <span className="text-amber-200">
-                              Entrada abatida: {formatBRL(activeLinkedOS.depositAmount)} · Saldo:{' '}
-                              <strong className="text-white">{formatBRL(remaining)}</strong>
-                            </span>
-                          )}
-                        </div>
-                        {activeLinkedOS.depositAmount > 0 && remaining > 0 && (
-                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F5C451]/25">
-                            <span className="text-[11px] text-amber-200">
-                              {chargeFullOrderAmount
-                                ? 'Cobrando valor completo da O.S. nesta venda.'
-                                : 'Cobrando apenas o saldo restante (descontando a entrada).'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleOrderFullAmountInCart(activeLinkedOS)}
-                              className="px-2 py-1 text-[11px] font-semibold text-[#F5C451] bg-[#050506] border border-[#F5C451]/45 rounded hover:bg-[#F5C451]/15 cursor-pointer shrink-0"
-                            >
-                              {chargeFullOrderAmount
-                                ? 'Cobrar só o saldo'
-                                : 'Cobrar valor completo'}
-                            </button>
-                          </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowOsExtras((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-[#F5C451] cursor-pointer"
+                      >
+                        {showOsExtras ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
                         )}
+                        <span>
+                          {showOsExtras ? 'Ocultar opções' : 'Observações e etapa do orçamento'}
+                        </span>
+                      </button>
+
+                      {showOsExtras && (
+                        <div className="space-y-2 pt-2 border-t border-[#D4AF37]/20 ideal-pop">
+                          <select
+                            value={osInitialStatus}
+                            onChange={(e) =>
+                              setOsInitialStatus(e.target.value as ServiceOrderStatus)
+                            }
+                            aria-label="Etapa ao salvar orçamento"
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                          >
+                            <option value="orcamento">{OS_STATUS_LABELS.orcamento}</option>
+                            <option value="aprovado">{OS_STATUS_LABELS.aprovado}</option>
+                          </select>
+                          <textarea
+                            rows={2}
+                            maxLength={400}
+                            value={osNotes}
+                            onChange={(e) => setOsNotes(e.target.value)}
+                            placeholder="Observações do pedido / montagem..."
+                            className="w-full px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {extraCartItems.length > 0 && (
+                      <div className="divide-y divide-white/10 tech-inset border border-[#D4AF37]/20 rounded-lg px-3 max-h-[160px] overflow-y-auto">
+                        {extraCartItems.map((item) => (
+                          <div key={item.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-medium text-white truncate">{item.name}</p>
+                              <p className="font-mono text-slate-400 tabular-nums">
+                                {item.qty}x {formatBRL(item.price)}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="inline-flex items-center border border-[#D4AF37]/25 rounded-md bg-[#050506]">
+                                <button
+                                  type="button"
+                                  onClick={() => updateCartQty(item.id, -1)}
+                                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                                  aria-label="Diminuir quantidade"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="px-1.5 font-mono text-white tabular-nums">
+                                  {item.qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => updateCartQty(item.id, 1)}
+                                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                                  aria-label="Aumentar quantidade"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <span className="font-mono font-bold text-[#F5C451] tabular-nums w-20 text-right">
+                                {formatBRL(item.price * item.qty)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setCart((prev) => prev.filter((i) => i.id !== item.id))}
+                                className="text-slate-400 hover:text-rose-400 cursor-pointer"
+                                aria-label="Remover item"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    );
-                  })()}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomItem((v) => !v)}
-                      className="text-xs font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
-                    >
-                      {showCustomItem ? 'Fechar item avulso' : '+ Item / Serviço avulso'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubTab('bip');
-                        onNavigateTab?.('bip');
-                      }}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
-                    >
-                      <ScanLine className="w-3.5 h-3.5 text-[#F5C451]" />
-                      <span>Abrir área de bipagem</span>
-                    </button>
+                    )}
                   </div>
-                </div>
-
-                {showCustomItem && (
-                  <div className="grid sm:grid-cols-12 gap-2 p-3 tech-inset border border-[#D4AF37]/20 rounded-lg ideal-pop">
-                    <input
-                      type="text"
-                      maxLength={80}
-                      value={customItemName}
-                      onChange={(e) => setCustomItemName(e.target.value)}
-                      placeholder="Ex.: Ajuste de haste / Solda simples"
-                      className="sm:col-span-6 px-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                    />
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      value={customItemPrice}
-                      onChange={(e) => setCustomItemPrice(e.target.value)}
-                      placeholder="Valor (R$)"
-                      className="sm:col-span-3 px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddCustomItem}
-                      className="sm:col-span-3 px-3 py-1.5 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
-                    >
-                      Incluir
-                    </button>
-                  </div>
-                )}
-
-                {cart.length === 0 ? (
-                  <div className="py-6 px-4 text-center space-y-2 border border-dashed border-[#D4AF37]/25 rounded-lg bg-[#050506]/60">
+                ) : cart.length === 0 ? (
+                  <div className="py-7 px-4 text-center border border-dashed border-[#D4AF37]/25 rounded-lg bg-[#050506]/60">
                     <p className="text-xs text-slate-400">
-                      Importe uma O.S., adicione um serviço avulso ou envie produtos pela área individual de bipagem.
+                      Bipe um produto ou selecione uma O.S. aberta ao lado para receber.
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-white/10 tech-inset border border-[#D4AF37]/20 rounded-lg px-3">
-                    {cart.map((item) => (
-                      <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
-                        <div className="min-w-0">
-                          <p className="font-medium text-white truncate">{item.name}</p>
-                          <p className="text-xs font-mono text-slate-400 tabular-nums">
-                            {item.qty}x {formatBRL(item.price)}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="inline-flex items-center border border-[#D4AF37]/25 rounded-md bg-[#050506]">
-                            <button
-                              type="button"
-                              onClick={() => updateCartQty(item.id, -1)}
-                              className="p-1 text-slate-400 hover:text-white cursor-pointer"
-                              aria-label="Diminuir quantidade"
-                            >
-                              <Minus className="w-3 h-3" />
-                            </button>
-                            <span className="px-1.5 text-xs font-mono text-white tabular-nums">
-                              {item.qty}
+                  <div className="space-y-2">
+                    <div className="divide-y divide-white/10 tech-inset border border-[#D4AF37]/20 rounded-lg px-3 max-h-[220px] overflow-y-auto">
+                      {cart.map((item) => (
+                        <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-medium text-white truncate">{item.name}</p>
+                            <p className="font-mono text-slate-400 tabular-nums">
+                              {item.qty}x {formatBRL(item.price)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="inline-flex items-center border border-[#D4AF37]/25 rounded-md bg-[#050506]">
+                              <button
+                                type="button"
+                                onClick={() => updateCartQty(item.id, -1)}
+                                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                                aria-label="Diminuir quantidade"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="px-1.5 font-mono text-white tabular-nums">
+                                {item.qty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updateCartQty(item.id, 1)}
+                                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                                aria-label="Aumentar quantidade"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <span className="font-mono font-bold text-[#F5C451] tabular-nums w-20 text-right">
+                              {formatBRL(item.price * item.qty)}
                             </span>
                             <button
                               type="button"
-                              onClick={() => updateCartQty(item.id, 1)}
-                              className="p-1 text-slate-400 hover:text-white cursor-pointer"
-                              aria-label="Aumentar quantidade"
+                              onClick={() => {
+                                if (item.id.startsWith('os_')) {
+                                  setSelectedOSId('');
+                                  setChargeFullOrderAmount(false);
+                                }
+                                setCart((prev) => prev.filter((i) => i.id !== item.id));
+                              }}
+                              className="text-slate-400 hover:text-rose-400 cursor-pointer"
+                              aria-label="Remover item"
                             >
-                              <Plus className="w-3 h-3" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <span className="font-mono text-xs font-bold text-[#F5C451] tabular-nums w-20 text-right">
-                            {formatBRL(item.price * item.qty)}
+                        </div>
+                      ))}
+                    </div>
+
+                    {(() => {
+                      const activeLinkedOS = selectedOSId
+                        ? orders.find((o) => o.id === selectedOSId)
+                        : undefined;
+                      if (!activeLinkedOS || activeLinkedOS.depositAmount <= 0) return null;
+                      const remaining = Math.max(
+                        0,
+                        activeLinkedOS.totalAmount - activeLinkedOS.depositAmount
+                      );
+                      if (remaining <= 0) return null;
+                      return (
+                        <div className="p-2.5 rounded-lg bg-[#F5C451]/[0.08] border border-[#F5C451]/35 text-[11px] flex items-center justify-between gap-2">
+                          <span className="text-amber-200">
+                            {chargeFullOrderAmount
+                              ? `Cobrando completo (${formatBRL(activeLinkedOS.totalAmount)})`
+                              : `Entrada abatida (-${formatBRL(activeLinkedOS.depositAmount)}) · Saldo`}
                           </span>
                           <button
                             type="button"
-                            onClick={() =>
-                              setCart((prev) => prev.filter((i) => i.id !== item.id))
-                            }
-                            className="text-slate-400 hover:text-rose-400 cursor-pointer"
-                            aria-label="Remover item"
+                            onClick={() => toggleOrderFullAmountInCart(activeLinkedOS)}
+                            className="px-2 py-1 font-semibold text-[#F5C451] bg-[#050506] border border-[#F5C451]/45 rounded hover:bg-[#F5C451]/15 cursor-pointer shrink-0"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {chargeFullOrderAmount ? 'Só o saldo' : 'Valor completo'}
                           </button>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })()}
                   </div>
                 )}
 
-                {/* Seleção rápida do Funcionário Responsável */}
-                <div className="tech-inset border border-[#D4AF37]/20 rounded-lg p-3 space-y-2.5">
+                {/* Vendedor & Comissão (enxuto) */}
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-slate-200">
-                      Funcionário responsável pela venda
+                    <label className="text-xs font-medium text-slate-300">
+                      Vendedor / Comissão
                     </label>
                     <button
                       type="button"
                       onClick={openNewStaffModal}
-                      className="text-[11px] font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer whitespace-nowrap"
+                      className="text-[11px] font-semibold text-[#F5C451] hover:text-amber-300 cursor-pointer"
                     >
-                      + Novo funcionário
+                      + Novo colaborador
                     </button>
                   </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectEmployeeForSale('')}
-                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md border ideal-pill-pop cursor-pointer whitespace-nowrap ${
-                        sellerId === ''
-                          ? 'tech-nav-active border-[#F5C451] font-semibold'
-                          : 'bg-[#050506] text-slate-300 border-[#D4AF37]/25 hover:text-white hover:bg-white/[0.06]'
-                      }`}
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={sellerId}
+                      onChange={(e) => handleSelectEmployeeForSale(e.target.value)}
+                      aria-label="Vendedor responsável"
+                      className="flex-1 px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     >
-                      Balcão (0%)
-                    </button>
-                    {activeEmployees.map((emp) => {
-                      const selected = sellerId === emp.id;
-                      return (
-                        <button
-                          key={emp.id}
-                          type="button"
-                          onClick={() => handleSelectEmployeeForSale(emp.id)}
-                          className={`px-2.5 py-1.5 text-xs font-medium rounded-md border ideal-pill-pop cursor-pointer whitespace-nowrap ${
-                            selected
-                              ? 'tech-nav-active border-[#F5C451] font-semibold'
-                              : 'bg-[#050506] text-slate-300 border-[#D4AF37]/25 hover:text-white hover:bg-white/[0.06]'
-                          }`}
-                        >
+                      <option value="">Balcão (0%)</option>
+                      {activeEmployees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
                           {emp.name} · {emp.commissionRate}%
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {selectedSeller && (
-                    <div className="flex items-center justify-between gap-3 pt-1 border-t border-[#D4AF37]/20 text-xs">
-                      <span className="text-slate-400">
-                        {ROLE_LABELS[selectedSeller.role]} · Ajuste % nesta venda:
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                        </option>
+                      ))}
+                    </select>
+                    {selectedSeller && (
+                      <div className="flex items-center gap-1 shrink-0">
                         <input
                           type="number"
                           min="0"
@@ -2724,84 +3157,117 @@ export const PosFinanceView: React.FC<Props> = ({
                           step="0.5"
                           value={customCommRate !== '' ? customCommRate : String(baseCommissionRate)}
                           onChange={(e) => setCustomCommRate(e.target.value)}
-                          className="w-16 px-2 py-1 text-right font-mono text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded focus:outline-none focus:border-[#F5C451]"
+                          aria-label="Ajuste percentual de comissão"
+                          className="w-16 px-2 py-2 text-right font-mono text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                         />
-                        <span className="text-slate-400 font-mono">%</span>
+                        <span className="text-xs text-slate-400 font-mono">%</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Forma de Pagamento (grade tátil 3x3) */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-slate-300">
+                    Forma de pagamento
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['pix', 'Pix'],
+                        ['dinheiro', 'Dinheiro'],
+                        ['debito', 'Débito'],
+                        ['credito', 'Crédito'],
+                        ['crediario', 'Crediário'],
+                        ['convenio', 'Convênio'],
+                        ['link_pagamento', 'Link Pag.'],
+                        ['transferencia', 'TED / Transf.'],
+                        ['boleto', 'Boleto'],
+                      ] as [PaymentMethod, string][]
+                    ).map(([method, shortLabel]) => (
+                      <button
+                        key={method}
+                        type="button"
+                        title={PAYMENT_LABELS[method]}
+                        onClick={() => {
+                          setPaymentMethod(method);
+                          if (
+                            method !== 'credito' &&
+                            method !== 'crediario' &&
+                            method !== 'link_pagamento' &&
+                            method !== 'boleto'
+                          ) {
+                            setInstallmentsCount(1);
+                          }
+                        }}
+                        className={`px-2 py-1.5 text-[11px] rounded-lg border cursor-pointer truncate ${
+                          paymentMethod === method
+                            ? 'tech-nav-active border-[#F5C451] font-semibold'
+                            : 'bg-[#050506] border-[#D4AF37]/20 text-slate-300 hover:border-[#D4AF37]/45 hover:text-white'
+                        }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    ))}
+                  </div>
+
+                  {(paymentMethod === 'credito' ||
+                    paymentMethod === 'crediario' ||
+                    paymentMethod === 'link_pagamento' ||
+                    paymentMethod === 'boleto') && (
+                    <div className="space-y-2">
+                      <select
+                        value={installmentsCount}
+                        onChange={(e) => setInstallmentsCount(Number(e.target.value))}
+                        aria-label="Parcelas"
+                        className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      >
+                        {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                          <option key={n} value={n}>
+                            {n}x de {formatBRL(finalTotal / n)} · Total {formatBRL(finalTotal)}
+                          </option>
+                        ))}
+                      </select>
+                      {(paymentMethod === 'crediario' || paymentMethod === 'boleto') && (
+                        <div className="px-3 py-2 rounded-lg bg-[#050506] border border-[#F5C451]/35 text-[11px] text-slate-300 flex items-center justify-between font-mono tabular-nums">
+                          <span>1º venc.: {formatDateBR(addDaysISO(30))}</span>
+                          <strong className="text-[#F5C451]">{formatBRL(finalTotal)}</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {paymentMethod === 'dinheiro' && (
+                    <div className="grid grid-cols-2 gap-2.5 p-2.5 tech-inset border border-[#D4AF37]/20 rounded-lg">
+                      <div>
+                        <label className="block text-[11px] text-slate-300 mb-1">
+                          Recebido (R$)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={cashReceived}
+                          onChange={(e) => setCashReceived(e.target.value)}
+                          placeholder={finalTotal.toFixed(2)}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                        />
+                      </div>
+                      <div className="flex flex-col justify-center">
+                        <span className="text-[11px] text-slate-400">Troco</span>
+                        <span className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                          {formatBRL(trocoAmount)}
+                        </span>
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-3">
+                {/* Desconto, Fiscal e Promoção */}
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Cliente (busca rápida CPF / Nome)
-                    </label>
-                    <div className="relative mb-1.5">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={checkoutCustomerSearch}
-                        onChange={(e) => setCheckoutCustomerSearch(e.target.value)}
-                        placeholder="Filtrar por nome, CPF ou WhatsApp..."
-                        className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                      />
-                    </div>
-                    <select
-                      value={customerId}
-                      onChange={(e) => setCustomerId(e.target.value)}
-                      className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                    >
-                      <option value="">Consumidor Balcão</option>
-                      {filteredCheckoutCustomers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                          {c.cpf ? ` · ${c.cpf}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Forma de pagamento
-                    </label>
-                    <select
-                      value={paymentMethod}
-                      onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                      className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                    >
-                      {Object.entries(PAYMENT_LABELS).map(([k, label]) => (
-                        <option key={k} value={k}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {activePromos.length > 0 && (
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Campanha / Promoção Ativa
-                      </label>
-                      <select
-                        value={selectedPromoId}
-                        onChange={(e) => applyPromoSelection(e.target.value)}
-                        className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                      >
-                        <option value="">Sem promoção selecionada...</option>
-                        {activePromos.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.title} ({p.discountType === 'percent' ? `${p.discountValue}%` : formatBRL(p.discountValue)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Desconto (R$) · Limite {ROLE_DISCOUNT_LIMITS[operatorRole]}%
+                      Desconto (R$) · Teto {ROLE_DISCOUNT_LIMITS[operatorRole]}%
                     </label>
                     <input
                       type="number"
@@ -2812,10 +3278,9 @@ export const PosFinanceView: React.FC<Props> = ({
                         setDiscount(e.target.value);
                         setSelectedPromoId('');
                       }}
-                      className="w-full px-2.5 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      className="w-full px-2.5 py-2 text-xs font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     />
                   </div>
-
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">
                       Documento Fiscal
@@ -2823,113 +3288,72 @@ export const PosFinanceView: React.FC<Props> = ({
                     <select
                       value={fiscalType}
                       onChange={(e) => setFiscalType(e.target.value as FiscalType)}
-                      className="w-full px-2.5 py-2 text-sm bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                      className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
                     >
-                      <option value="nfce">NFC-e (Cupom Fiscal)</option>
-                      <option value="nfe">NF-e (Nota Grande)</option>
-                      <option value="nenhuma">Apenas recibo interno</option>
+                      <option value="nfce">NFC-e (Cupom)</option>
+                      <option value="nfe">NF-e (Nota)</option>
+                      <option value="nenhuma">Recibo interno</option>
                     </select>
                   </div>
-
-                  {exceedsRoleLimit && (
-                    <div className="sm:col-span-2 p-2.5 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/40 text-xs space-y-1.5">
-                      <p className="font-semibold text-[#F5C451]">
-                        Desconto de {discountCheck.percent}% excede o teto de{' '}
-                        {ROLE_DISCOUNT_LIMITS[operatorRole]}% ({ROLE_LABELS[operatorRole]}).
-                      </p>
-                      <label className="inline-flex items-center gap-2 text-amber-200 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={managerDiscountOverride}
-                          onChange={(e) => setManagerDiscountOverride(e.target.checked)}
-                          className="accent-[#F5C451]"
-                        />
-                        <span>Autorização do Gerente concedida (registrar na Auditoria)</span>
-                      </label>
-                    </div>
-                  )}
-
-                  {(paymentMethod === 'credito' ||
-                    paymentMethod === 'crediario' ||
-                    paymentMethod === 'link_pagamento' ||
-                    paymentMethod === 'boleto') && (
-                    <div className="sm:col-span-2 space-y-2">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">
-                          Parcelas (
-                          {paymentMethod === 'crediario'
-                            ? 'Carnê mensal'
-                            : paymentMethod === 'boleto'
-                              ? 'Boleto mensal'
-                              : paymentMethod === 'link_pagamento'
-                                ? 'Link de pagamento'
-                                : 'Cartão'}
-                          )
-                        </label>
-                        <select
-                          value={installmentsCount}
-                          onChange={(e) => setInstallmentsCount(Number(e.target.value))}
-                          className="w-full px-2.5 py-2 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                        >
-                          {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
-                            <option key={n} value={n}>
-                              {n}x de {formatBRL(finalTotal / n)} · Completo {formatBRL(finalTotal)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {(paymentMethod === 'crediario' || paymentMethod === 'boleto') && (
-                        <div className="p-3 rounded-lg bg-[#050506] border border-[#F5C451]/35 text-white text-xs space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-300">Valor completo do carnê</span>
-                            <span className="font-mono text-sm font-bold text-[#F5C451] tabular-nums">
-                              {formatBRL(finalTotal)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 font-mono tabular-nums">
-                            <span>
-                              Parcelamento: {installmentsCount}x de{' '}
-                              {formatBRL(finalTotal / Math.max(1, installmentsCount))}
-                            </span>
-                            <span>1º vencimento: {formatDateBR(addDaysISO(30))}</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {paymentMethod === 'dinheiro' && (
-                    <div className="sm:col-span-2 grid grid-cols-2 gap-3 p-3 tech-inset border border-[#D4AF37]/20 rounded-lg">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">
-                          Valor recebido (R$)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={cashReceived}
-                          onChange={(e) => setCashReceived(e.target.value)}
-                          placeholder={finalTotal.toFixed(2)}
-                          className="w-full px-2.5 py-1.5 text-sm font-mono bg-[#050506] border border-[#D4AF37]/25 text-slate-100 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]"
-                        />
-                      </div>
-                      <div className="flex flex-col justify-center">
-                        <span className="text-[11px] text-slate-400">Troco calculado</span>
-                        <span className="font-mono text-base font-bold text-emerald-400 tabular-nums">
-                          {formatBRL(trocoAmount)}
-                        </span>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
-                <div className="border-t border-[#D4AF37]/20 pt-3 space-y-1.5 text-sm">
-                  <div className="flex justify-between text-slate-400">
+                {activePromos.length > 0 && (
+                  <select
+                    value={selectedPromoId}
+                    onChange={(e) => applyPromoSelection(e.target.value)}
+                    aria-label="Campanha ou promoção ativa"
+                    className="w-full px-2.5 py-2 text-xs bg-[#050506] border border-[#D4AF37]/25 text-slate-100 rounded-lg focus:outline-none focus:border-[#F5C451]"
+                  >
+                    <option value="">Aplicar campanha / promoção (opcional)...</option>
+                    {activePromos.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} (
+                        {p.discountType === 'percent'
+                          ? `${p.discountValue}%`
+                          : formatBRL(p.discountValue)}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {exceedsRoleLimit && (
+                  <div className="p-2.5 rounded-lg bg-[#F5C451]/10 border border-[#F5C451]/40 text-xs space-y-1.5">
+                    <p className="font-semibold text-[#F5C451]">
+                      Desconto de {discountCheck.percent}% excede o teto de{' '}
+                      {ROLE_DISCOUNT_LIMITS[operatorRole]}% ({ROLE_LABELS[operatorRole]}).
+                    </p>
+                    <label className="inline-flex items-center gap-2 text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={managerDiscountOverride}
+                        onChange={(e) => setManagerDiscountOverride(e.target.checked)}
+                        className="accent-[#F5C451]"
+                      />
+                      <span>Autorização do Gerente (Auditoria)</span>
+                    </label>
+                  </div>
+                )}
+
+                <div className="border-t border-[#D4AF37]/20 pt-3 space-y-1 text-sm">
+                  <div className="flex justify-between text-xs text-slate-400">
                     <span>Subtotal</span>
                     <span className="font-mono tabular-nums text-slate-200">{formatBRL(subtotal)}</span>
                   </div>
+                  {discountValue > 0 && (
+                    <div className="flex justify-between text-xs text-emerald-300">
+                      <span>Desconto</span>
+                      <span className="font-mono tabular-nums">-{formatBRL(discountValue)}</span>
+                    </div>
+                  )}
+                  {remainingOsBalance > 0 && (
+                    <div className="flex justify-between text-xs text-slate-400">
+                      <span>Restante na entrega</span>
+                      <span className="font-mono tabular-nums text-amber-200">
+                        {formatBRL(remainingOsBalance)}
+                      </span>
+                    </div>
+                  )}
                   {selectedSeller && (
                     <div className="flex justify-between text-xs text-slate-400">
                       <span>
@@ -2940,21 +3364,46 @@ export const PosFinanceView: React.FC<Props> = ({
                       </span>
                     </div>
                   )}
-                  <div className="flex justify-between text-base font-bold text-white">
-                    <span>Total a pagar</span>
+                  <div className="flex justify-between text-base font-bold text-white pt-1">
+                    <span>{remainingOsBalance > 0 ? 'Cobrar agora (Entrada)' : 'Total a pagar'}</span>
                     <span className="font-mono text-[#F5C451] tabular-nums">{formatBRL(finalTotal)}</span>
                   </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={saving || cart.length === 0 || !discountCheck.ok}
-                  className="w-full py-2.5 tech-btn-gold disabled:opacity-50 text-sm font-semibold rounded-lg cursor-pointer"
-                >
-                  {saving ? 'Registrando venda...' : 'Finalizar Venda'}
-                </button>
+                {isEmbeddedOsMode ? (
+                  <div className="space-y-2 pt-0.5">
+                    <button
+                      type="submit"
+                      disabled={
+                        saving ||
+                        embeddedSaving ||
+                        !discountCheck.ok ||
+                        (!osDraft.hasContent && osGrossNum === 0 && cart.length === 0)
+                      }
+                      className="w-full py-2.5 tech-btn-gold disabled:opacity-50 text-sm font-semibold rounded-lg cursor-pointer"
+                    >
+                      {saving || embeddedSaving ? 'Fechando venda...' : 'Fechar Venda'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveEmbeddedQuote}
+                      disabled={saving || embeddedSaving || !discountCheck.ok}
+                      className="w-full py-2 bg-white/[0.04] border border-[#D4AF37]/30 hover:border-[#F5C451]/60 text-slate-200 hover:text-white disabled:opacity-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                    >
+                      {embeddedSaving ? 'Salvando orçamento...' : 'Salvar Orçamento'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={saving || cart.length === 0 || !discountCheck.ok}
+                    className="w-full py-2.5 tech-btn-gold disabled:opacity-50 text-sm font-semibold rounded-lg cursor-pointer"
+                  >
+                    {saving ? 'Registrando venda...' : 'Finalizar Venda'}
+                  </button>
+                )}
               </form>
-            </div>
+            </aside>
           </div>
         </div>
       )}
@@ -4534,35 +4983,6 @@ export const PosFinanceView: React.FC<Props> = ({
                 <span>Imprimir</span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal O.S. Completa */}
-      {showFullOSModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md overflow-y-auto p-4 sm:p-6 lg:p-8 no-print">
-          <div className="max-w-6xl mx-auto">
-            <NewOrderWorkbench
-              uid={uid}
-              shop={shop}
-              stores={stores}
-              staff={staff}
-              activeStaff={activeStaff}
-              customers={customers}
-              prescriptions={prescriptions}
-              products={products}
-              ordersCount={orders.length}
-              existingOrderNumbers={orders.map((o) => o.orderNumber)}
-              activeStoreId={activeStoreId}
-              initialCustomer={selectedCustomerObj}
-              initialPrescription={selectedCustomerRxList[0] || null}
-              onLogAudit={onLogAudit}
-              onCancel={() => setShowFullOSModal(false)}
-              onCreated={(createdOrder) => {
-                setShowFullOSModal(false);
-                loadOrderObjIntoCart(createdOrder);
-              }}
-            />
           </div>
         </div>
       )}

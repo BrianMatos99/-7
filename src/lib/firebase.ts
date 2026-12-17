@@ -17,10 +17,19 @@ export enum OperationType {
   WRITE = 'write',
 }
 
+export interface BatchOperationDebugInfo {
+  operation: 'create' | 'update' | 'set' | 'delete';
+  collection: string;
+  path: string;
+}
+
 export interface FirestoreErrorInfo {
   error: string;
+  errorCode?: string;
   operationType: OperationType;
   path: string | null;
+  batchOperations?: BatchOperationDebugInfo[];
+  payloadSummary?: Record<string, unknown>;
   authInfo: {
     userId?: string | null;
     email?: string | null;
@@ -61,10 +70,21 @@ export function getFriendlyFirestoreError(error: unknown): string {
 export function logFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  path: string | null,
+  extraDetails?: {
+    batchOperations?: BatchOperationDebugInfo[];
+    payloadSummary?: Record<string, unknown>;
+  }
 ): FirestoreErrorInfo {
+  const firebaseCode =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : undefined;
+  const firebaseMessage = error instanceof Error ? error.message : String(error);
+
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: firebaseMessage,
+    ...(firebaseCode ? { errorCode: firebaseCode } : {}),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -79,7 +99,19 @@ export function logFirestoreError(
     },
     operationType,
     path,
+    ...(extraDetails?.batchOperations ? { batchOperations: extraDetails.batchOperations } : {}),
+    ...(extraDetails?.payloadSummary ? { payloadSummary: extraDetails.payloadSummary } : {}),
   };
+
+  console.error('[Firebase Debug] Erro Firestore:', {
+    operationType,
+    path,
+    firebaseCode: firebaseCode || 'unknown',
+    firebaseMessage,
+    ...(extraDetails?.batchOperations ? { batchOperations: extraDetails.batchOperations } : {}),
+    ...(extraDetails?.payloadSummary ? { payloadSummary: extraDetails.payloadSummary } : {}),
+    rawError: error,
+  });
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   return errInfo;
 }

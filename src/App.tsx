@@ -11,7 +11,6 @@ import {
   BellRing,
   CalendarClock,
   ClipboardList,
-  ClipboardPlus,
   Eye,
   Film,
   LayoutDashboard,
@@ -53,7 +52,6 @@ import { AppointmentsView } from './components/AppointmentsView';
 import { PostSaleView } from './components/PostSaleView';
 import { MarketingView } from './components/MarketingView';
 import { ReportsView } from './components/ReportsView';
-import { NewOrderWorkbench } from './components/NewOrderWorkbench';
 import { OpticalShowcaseView } from './components/OpticalShowcaseView';
 import { IdealBrandMark } from './components/IdealBrandMark';
 import { SystemIntroVideo } from './components/SystemIntroVideo';
@@ -122,9 +120,8 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Operação',
     items: [
-      { id: 'lancar_os', label: 'Vendas / Nova O.S.', icon: ClipboardPlus },
+      { id: 'pdv', label: 'Vendas / Caixa (PDV)', icon: ShoppingCart },
       { id: 'os', label: 'Ordens de Serviço', icon: ClipboardList },
-      { id: 'pdv', label: 'Caixa (PDV)', icon: ShoppingCart },
       { id: 'clientes', label: 'Clientes', icon: Users },
     ],
   },
@@ -155,6 +152,7 @@ const NAV_SECTIONS: NavSection[] = [
 ];
 
 function isNavItemActive(itemId: NavTab, current: NavTab): boolean {
+  if (itemId === 'pdv') return current === 'pdv' || current === 'lancar_os';
   if (itemId === 'os') return current === 'os' || current === 'pedidos' || current === 'etapas';
   if (itemId === 'atendimentos') return current === 'atendimentos' || current === 'pos_venda';
   if (itemId === 'dashboard') {
@@ -700,7 +698,7 @@ function MainWorkspace() {
               </select>
             )}
 
-            {activeTab !== 'lancar_os' && (
+            {activeTab !== 'lancar_os' && activeTab !== 'pdv' && (
               <button
                 type="button"
                 onClick={() => setActiveTab('lancar_os')}
@@ -708,7 +706,7 @@ function MainWorkspace() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Nova O.S.</span>
+                <span>Nova O.S. / Caixa</span>
               </button>
             )}
           </div>
@@ -740,30 +738,6 @@ function MainWorkspace() {
                 </button>
               </div>
             </div>
-          )}
-          {activeTab === 'lancar_os' && (
-            <NewOrderWorkbench
-              uid={user.uid}
-              shop={shop}
-              stores={stores}
-              staff={activeStaff ? [activeStaff, ...staff.filter((s) => s.id !== activeStaff.id)] : staff}
-              activeStaff={activeStaff}
-              customers={customers}
-              prescriptions={prescriptions}
-              products={products}
-              ordersCount={orders.length}
-              existingOrderNumbers={orders.map((o) => o.orderNumber)}
-              activeStoreId={activeStoreId}
-              isHomeView
-              onCancel={() => setActiveTab('os')}
-              onCreated={() => {}}
-              onLogAudit={logAuditEvent}
-              onSendCreatedToPOS={(order) => {
-                setPrefillPOS(order);
-                setActiveTab('pdv');
-              }}
-              onOpenPOS={() => setActiveTab('pdv')}
-            />
           )}
 
           {(activeTab === 'dashboard' || activeTab === 'metas' || activeTab === 'relatorios') && (
@@ -998,7 +972,7 @@ function MainWorkspace() {
             </div>
           )}
 
-          {(activeTab === 'pdv' || activeTab === 'bip' || activeTab === 'financeiro') && (
+          {(activeTab === 'pdv' || activeTab === 'lancar_os' || activeTab === 'bip' || activeTab === 'financeiro') && (
             <PosFinanceView
               uid={user.uid}
               shop={shop}
@@ -1024,6 +998,8 @@ function MainWorkspace() {
                   ? 'bip'
                   : 'pdv'
               }
+              initialPdvMode={activeTab === 'lancar_os' ? 'nova_os' : 'caixa'}
+              onPdvModeChange={(mode) => setActiveTab(mode === 'nova_os' ? 'lancar_os' : 'pdv')}
               prefillOS={prefillPOS}
               prefillPromo={prefillPromo}
               onClearPrefillOS={() => setPrefillPOS(null)}
@@ -1083,7 +1059,7 @@ function MainWorkspace() {
                         }}
                         className="px-3 py-1.5 rounded-lg tech-btn-gold font-semibold cursor-pointer"
                       >
-                        F4 · Nova O.S. / Orçamento
+                        F4 · Nova O.S. / Caixa (PDV)
                       </button>
                       <button
                         type="button"
@@ -1093,7 +1069,7 @@ function MainWorkspace() {
                         }}
                         className="px-3 py-1.5 rounded-lg border border-[#D4AF37]/30 bg-white/[0.04] text-slate-200 font-semibold hover:bg-[#F5C451]/10 cursor-pointer"
                       >
-                        F2 · Caixa (PDV)
+                        F2 · Abrir Caixa (PDV)
                       </button>
                     </div>
                   </div>
@@ -1188,10 +1164,10 @@ function MainWorkspace() {
         >
           {[
             { id: 'dashboard' as NavTab, label: 'Geral', icon: LayoutDashboard },
-            { id: 'lancar_os' as NavTab, label: 'Vendas', icon: ClipboardPlus },
-            { id: 'pdv' as NavTab, label: 'Caixa', icon: ShoppingCart },
+            { id: 'pdv' as NavTab, label: 'Caixa / OS', icon: ShoppingCart },
             { id: 'os' as NavTab, label: 'Ordens', icon: ClipboardList },
             { id: 'clientes' as NavTab, label: 'Clientes', icon: Users },
+            { id: 'estoque' as NavTab, label: 'Estoque', icon: Package },
           ].map((item) => {
             const Icon = item.icon;
             const active = isNavItemActive(item.id, activeTab);

@@ -11,7 +11,13 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
-import { db, getFriendlyFirestoreError, logFirestoreError, OperationType } from '../lib/firebase';
+import {
+  BatchOperationDebugInfo,
+  db,
+  getFriendlyFirestoreError,
+  logFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { OpticalRxDiagram } from './OpticalRxDiagram';
 import { RxCompactGrid, RxEyeValues } from './RxStepperFields';
@@ -19,7 +25,9 @@ import { validateDiscountByRole, prescriptionSchema, serviceOrderBusinessSchema 
 import {
   AssemblyType,
   AuditActionType,
+  CashRegisterSession,
   Customer,
+  FiscalType,
   LENS_TYPE_LABELS,
   LensType,
   OS_STATUS_LABELS,
@@ -29,6 +37,7 @@ import {
   PrescriptionOrigin,
   Product,
   ROLE_DISCOUNT_LIMITS,
+  Sale,
   ServiceOrder,
   ServiceOrderStatus,
   Shop,
@@ -45,6 +54,39 @@ import {
   nowTimeBR,
   todayISO,
 } from '../types/optical';
+
+export interface EmbeddedOrderDraft {
+  frameDescription: string;
+  lensDescription: string;
+  frameProductId: string;
+  isSolarNoRx: boolean;
+  isCustomerFrame: boolean;
+  hasContent: boolean;
+}
+
+export interface EmbeddedOrderCheckoutParams {
+  mode: 'quote' | 'close_sale';
+  osGrossSubtotal: number;
+  discountAmount: number;
+  depositAmount: number;
+  chargeFullAmount: boolean;
+  paymentMethod: PaymentMethod;
+  installmentsCount: number;
+  dueDate: string;
+  status: ServiceOrderStatus;
+  orderNotes: string;
+  storeId: string;
+  sellerId: string;
+  commissionRate: number;
+  fiscalType: FiscalType;
+  managerDiscountOverride: boolean;
+  extraCartItems: { id: string; productId?: string; name: string; price: number; qty: number }[];
+  salesCount: number;
+  existingSaleNumbers: string[];
+  openCashRegister?: CashRegisterSession;
+  onSaleCompleted?: (sale: Sale) => void;
+  onQuoteCompleted?: (order: ServiceOrder) => void;
+}
 
 const TREATMENT_OPTIONS = [
   'Antirreflexo',
@@ -76,6 +118,16 @@ interface Props {
   initialCustomer?: Customer | null;
   initialPrescription?: Prescription | null;
   isHomeView?: boolean;
+  embeddedInPOS?: boolean;
+  externalCustomerId?: string;
+  externalSellerId?: string;
+  onExternalSellerChange?: (sellerId: string) => void;
+  embeddedActionRef?: React.MutableRefObject<
+    ((params: EmbeddedOrderCheckoutParams) => Promise<void>) | null
+  >;
+  onEmbeddedDraftChange?: (draft: EmbeddedOrderDraft) => void;
+  onEmbeddedSuggestPrice?: (price: number) => void;
+  onEmbeddedSavingChange?: (saving: boolean) => void;
   onCancel: () => void;
   onCreated: (order: ServiceOrder) => void;
   onSendCreatedToPOS?: (order: ServiceOrder) => void;
@@ -104,6 +156,14 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   initialCustomer,
   initialPrescription,
   isHomeView = false,
+  embeddedInPOS = false,
+  externalCustomerId,
+  externalSellerId,
+  onExternalSellerChange: _onExternalSellerChange,
+  embeddedActionRef,
+  onEmbeddedDraftChange,
+  onEmbeddedSuggestPrice,
+  onEmbeddedSavingChange,
   onCancel,
   onCreated,
   onSendCreatedToPOS,
@@ -128,11 +188,13 @@ export const NewOrderWorkbench: React.FC<Props> = ({
 
   // Cliente
   const [customerMode, setCustomerMode] = useState<'existing' | 'quick'>(
-    initialCustomer || customers.length > 0 ? 'existing' : 'quick'
+    embeddedInPOS || initialCustomer || customers.length > 0 ? 'existing' : 'quick'
   );
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerId, setCustomerId] = useState(
-    initialCustomer?.id || customers[0]?.id || ''
+    externalCustomerId !== undefined
+      ? externalCustomerId
+      : initialCustomer?.id || customers[0]?.id || ''
   );
   const [qName, setQName] = useState('');
   const [qPhone, setQPhone] = useState('');
@@ -177,7 +239,9 @@ export const NewOrderWorkbench: React.FC<Props> = ({
 
   // Armação, Lente, Montagem e Valores
   const [storeId, setStoreId] = useState(defaultStoreId);
-  const [sellerId, setSellerId] = useState(sellers[0]?.id || '');
+  const [sellerId, setSellerId] = useState(
+    externalSellerId !== undefined ? externalSellerId : sellers[0]?.id || ''
+  );
   const [isCustomerFrame, setIsCustomerFrame] = useState(false);
   const [selectedDamageFlags, setSelectedDamageFlags] = useState<string[]>([]);
   const [damageNotes, setDamageNotes] = useState('');
@@ -248,20 +312,34 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   }, [defaultStoreId]);
 
   useEffect(() => {
-    if (!sellerId && sellers.length > 0) {
-      setSellerId(sellers[0].id);
+    if (embeddedInPOS && externalSellerId !== undefined) {
+      setSellerId(externalSellerId);
     }
-  }, [sellerId, sellers]);
+  }, [embeddedInPOS, externalSellerId]);
 
   useEffect(() => {
+    if (!embeddedInPOS && externalSellerId === undefined && !sellerId && sellers.length > 0) {
+      setSellerId(sellers[0].id);
+    }
+  }, [embeddedInPOS, externalSellerId, sellerId, sellers]);
+
+  useEffect(() => {
+    if (embeddedInPOS && externalCustomerId !== undefined) {
+      hasAutoInitCustomerModeRef.current = true;
+      setCustomerMode('existing');
+      setCustomerId(externalCustomerId);
+      setSelectedRxId('new');
+      return;
+    }
     if (initialCustomer) {
       hasAutoInitCustomerModeRef.current = true;
       setCustomerMode('existing');
       setCustomerId(initialCustomer.id);
     }
-  }, [initialCustomer]);
+  }, [embeddedInPOS, externalCustomerId, initialCustomer]);
 
   useEffect(() => {
+    if (embeddedInPOS && externalCustomerId !== undefined) return;
     if (customers.length === 0) return;
 
     if (
@@ -284,7 +362,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     if (customerMode === 'existing' && !customerId) {
       setCustomerId(customers[0].id);
     }
-  }, [customers, customerMode, customerId, qName, qPhone, qBirth]);
+  }, [embeddedInPOS, externalCustomerId, customers, customerMode, customerId, qName, qPhone, qBirth]);
 
   useEffect(() => {
     if (selectedCustomer) {
@@ -368,6 +446,30 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     setOeAltura(odAltura);
   };
 
+  useEffect(() => {
+    onEmbeddedSavingChange?.(saving);
+  }, [saving, onEmbeddedSavingChange]);
+
+  useEffect(() => {
+    onEmbeddedDraftChange?.({
+      frameDescription: frameDescription.trim(),
+      lensDescription: lensDescription.trim(),
+      frameProductId,
+      isSolarNoRx,
+      isCustomerFrame,
+      hasContent: Boolean(
+        frameDescription.trim() || lensDescription.trim() || frameProductId || isCustomerFrame
+      ),
+    });
+  }, [
+    frameDescription,
+    lensDescription,
+    frameProductId,
+    isSolarNoRx,
+    isCustomerFrame,
+    onEmbeddedDraftChange,
+  ]);
+
   const handleSelectFrame = (pid: string) => {
     setFrameProductId(pid);
     if (pid) {
@@ -379,6 +481,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       if (totalNum === 0) {
         setTotalAmount(String(prod.salePrice));
       }
+      onEmbeddedSuggestPrice?.(prod.salePrice);
     }
   };
 
@@ -433,15 +536,67 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     notify(msg, 'error');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeOrderAction = async (embeddedParams?: EmbeddedOrderCheckoutParams) => {
     if (submitLockRef.current) return;
     setError('');
 
-    const resolvedStoreId =
-      storeId && storeId !== 'all' ? storeId : stores[0]?.id || 'store_matriz';
+    const isCloseSale = embeddedParams?.mode === 'close_sale';
+    const effectiveStoreId = (
+      embeddedParams?.storeId ||
+      (storeId && storeId !== 'all' ? storeId : stores[0]?.id || 'store_matriz')
+    ).slice(0, 128);
+    const effectiveSellerId = embeddedParams ? embeddedParams.sellerId : sellerId;
+    const effectiveSeller = staff.find((s) => s.id === effectiveSellerId);
+    const effectiveOperatorRole =
+      effectiveSeller?.role || activeOperator?.role || 'vendedor';
 
-    let resolvedCustomerId = customerId;
+    const effectiveGrossOs = embeddedParams
+      ? Math.max(0, embeddedParams.osGrossSubtotal)
+      : totalNum;
+    const extraCartItems = embeddedParams?.extraCartItems || [];
+    const extraSubtotal = extraCartItems.reduce((acc, i) => acc + i.price * i.qty, 0);
+    const combinedGross = effectiveGrossOs + extraSubtotal;
+
+    const effectiveDiscountTotal = embeddedParams
+      ? Math.min(combinedGross, Math.max(0, embeddedParams.discountAmount))
+      : discountNum;
+    const effectiveManagerOverride = embeddedParams
+      ? embeddedParams.managerDiscountOverride
+      : managerOverride;
+
+    const effectiveDiscountCheck = validateDiscountByRole({
+      subtotal: combinedGross,
+      discountAmount: effectiveDiscountTotal,
+      role: effectiveOperatorRole,
+      managerAuthorized: effectiveManagerOverride,
+    });
+
+    const osDiscountShare =
+      embeddedParams && combinedGross > 0 && effectiveGrossOs > 0
+        ? extraSubtotal === 0
+          ? effectiveDiscountTotal
+          : Number(((effectiveDiscountTotal * effectiveGrossOs) / combinedGross).toFixed(2))
+        : effectiveDiscountTotal;
+
+    const effectiveOsNetTotal = Math.max(0, effectiveGrossOs - osDiscountShare);
+    const combinedNetTotal = Math.max(0, combinedGross - effectiveDiscountTotal);
+    const extraNetTotal = Math.max(0, combinedNetTotal - effectiveOsNetTotal);
+
+    const rawDeposit = embeddedParams ? Math.max(0, embeddedParams.depositAmount) : depositNum;
+    const effectiveDeposit = Math.min(effectiveOsNetTotal, rawDeposit);
+    const effectivePaymentMethod = embeddedParams
+      ? embeddedParams.paymentMethod
+      : paymentMethod;
+    const effectiveInstallmentsCount = embeddedParams
+      ? embeddedParams.installmentsCount
+      : installmentsCount;
+    const effectiveDueDate = (embeddedParams ? embeddedParams.dueDate : dueDate).slice(0, 12);
+    const effectiveStatus = embeddedParams ? embeddedParams.status : status;
+    const effectiveOrderNotes = (embeddedParams ? embeddedParams.orderNotes : orderNotes)
+      .trim()
+      .slice(0, 400);
+
+    let resolvedCustomerId = customerId.slice(0, 128);
     let resolvedCustomerName = '';
     let resolvedCustomerPhone = '';
     let existingCustomerObj: Customer | undefined;
@@ -463,13 +618,17 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         );
         return;
       }
-      resolvedCustomerId = makeSafeId('cust');
+      resolvedCustomerId = makeSafeId('cust').slice(0, 128);
       resolvedCustomerName = qName.trim().slice(0, 100);
       resolvedCustomerPhone = qPhone.trim().slice(0, 24);
     } else {
       const found = customers.find((c) => c.id === customerId);
       if (!found) {
-        failValidation('Selecione um cliente ou cadastre um novo.');
+        failValidation(
+          embeddedInPOS
+            ? 'Selecione ou cadastre um cliente no bloco "1 · Cliente" acima.'
+            : 'Selecione um cliente ou cadastre um novo.'
+        );
         return;
       }
       existingCustomerObj = found;
@@ -477,7 +636,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       const finalBirth = (inlineBirth || found.birthDate || '').trim();
       if (!isValidWhatsAppPhone(finalPhone) || !finalBirth) {
         failValidation(
-          `Complete WhatsApp com DDD e data de nascimento de "${found.name}" para salvar a OS.`
+          `Complete WhatsApp com DDD e data de nascimento de "${found.name}" para salvar a O.S.`
         );
         return;
       }
@@ -485,7 +644,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         finalPhone !== (found.phone || '').trim() ||
         finalBirth !== (found.birthDate || '').trim();
       existingCustomerFinalBirth = finalBirth;
-      resolvedCustomerId = found.id;
+      resolvedCustomerId = found.id.slice(0, 128);
       resolvedCustomerName = (found.name || 'Cliente').trim().slice(0, 100) || 'Cliente';
       resolvedCustomerPhone = finalPhone.slice(0, 24);
     }
@@ -521,8 +680,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     const businessCheck = serviceOrderBusinessSchema.safeParse({
       frameDescription: frameDescription.trim(),
       lensDescription: lensDescription.trim(),
-      totalAmount: netTotalNum,
-      depositAmount: depositNum,
+      totalAmount: effectiveOsNetTotal,
+      depositAmount: effectiveDeposit,
       isSolarNoRx,
       hasValidPrescription: hasValidRx,
       isCustomerFrame,
@@ -536,14 +695,14 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       return;
     }
 
-    if (discountNum > totalNum) {
-      failValidation('O desconto não pode ser maior que o valor total da O.S.');
+    if (effectiveDiscountTotal > combinedGross && combinedGross > 0) {
+      failValidation('O desconto não pode ser maior que o valor total.');
       return;
     }
 
-    if (!discountCheck.ok) {
+    if (!effectiveDiscountCheck.ok) {
       failValidation(
-        discountCheck.reason || 'Desconto acima do limite permitido para este perfil.'
+        effectiveDiscountCheck.reason || 'Desconto acima do limite permitido para este perfil.'
       );
       return;
     }
@@ -555,10 +714,26 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       getAvailableProductQty(selectedFrameProduct) <= 0
     ) {
       failValidation(
-        `A armação "${selectedFrameProduct.name}" não possui saldo disponível para reserva (Disponível: ${getAvailableProductQty(selectedFrameProduct)} un.).`
+        `A armação "${selectedFrameProduct.name}" não possui saldo disponível (Disponível: ${getAvailableProductQty(selectedFrameProduct)} un.).`
       );
       return;
     }
+
+    const isPartialDepositSale =
+      isCloseSale &&
+      effectiveDeposit > 0 &&
+      effectiveDeposit < effectiveOsNetTotal &&
+      !embeddedParams?.chargeFullAmount;
+    const amountChargedNow = isPartialDepositSale
+      ? Number((effectiveDeposit + extraNetTotal).toFixed(2))
+      : combinedNetTotal;
+
+    if (isCloseSale && amountChargedNow <= 0) {
+      failValidation('Informe o valor da O.S. (ou adicione itens) para fechar a venda no Caixa.');
+      return;
+    }
+
+    const batchOps: BatchOperationDebugInfo[] = [];
 
     submitLockRef.current = true;
     setSaving(true);
@@ -566,6 +741,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       const batch = writeBatch(db);
 
       if (customerMode === 'quick') {
+        const custPath = `shops/${shop.id}/customers/${resolvedCustomerId}`;
+        batchOps.push({ operation: 'create', collection: 'customers', path: custPath });
         batch.set(doc(db, 'shops', shop.id, 'customers', resolvedCustomerId), {
           ownerId: uid,
           name: resolvedCustomerName,
@@ -574,7 +751,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           birthDate: qBirth.slice(0, 12),
           email: '',
           convenio: qConvenio.trim().slice(0, 60),
-          storeId: resolvedStoreId,
+          storeId: effectiveStoreId,
           allergies: '',
           preferences: '',
           notes: '',
@@ -584,7 +761,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         });
       }
 
-      let resolvedRxId = matchedSavedRx ? matchedSavedRx.id : '';
+      let resolvedRxId = matchedSavedRx ? matchedSavedRx.id.slice(0, 128) : '';
       let rxSummary = isSolarNoRx ? 'Óculos Solar sem Grau' : '';
       let createdNewRxForExisting = false;
 
@@ -592,8 +769,10 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         rxSummary =
           `OD ${odEsf} ${odCil} ${odEixo} | OE ${oeEsf} ${oeCil} ${oeEixo}`.trim();
         if (!matchedSavedRx || customerMode === 'quick') {
-          resolvedRxId = makeSafeId('rx');
+          resolvedRxId = makeSafeId('rx').slice(0, 128);
           createdNewRxForExisting = customerMode === 'existing';
+          const rxPath = `shops/${shop.id}/prescriptions/${resolvedRxId}`;
+          batchOps.push({ operation: 'create', collection: 'prescriptions', path: rxPath });
           batch.set(doc(db, 'shops', shop.id, 'prescriptions', resolvedRxId), {
             ownerId: uid,
             customerId: resolvedCustomerId,
@@ -602,7 +781,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             professionalName: profName.trim().slice(0, 80),
             professionalCrm: profCrm.trim().slice(0, 30),
             examDate: examDate.slice(0, 12),
-            expiryDate: addDaysToISO(examDate, 365),
+            expiryDate: addDaysToISO(examDate, 365).slice(0, 12),
             lensType,
             odEsf: odEsf.trim().slice(0, 12) || '0,00',
             odCil: odCil.trim().slice(0, 12) || '0,00',
@@ -627,42 +806,212 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         }
       }
 
-      const resolvedStatus: ServiceOrderStatus = status === 'aprovado' ? 'aprovado' : 'orcamento';
+      const osId = makeSafeId('os');
+      const maxOsNumber = existingOrderNumbers.reduce(
+        (max, num) => Math.max(max, parseInt(num.replace(/\D/g, ''), 10) || 0),
+        1001 + ordersCount
+      );
+      const orderNumber = `OS-${maxOsNumber + 1}`.slice(0, 24);
+
+      const isValidStockFrameDoc = Boolean(
+        !isCustomerFrame &&
+          selectedFrameProduct &&
+          selectedFrameProduct.category !== 'servico' &&
+          selectedFrameProduct.ownerId === uid &&
+          selectedFrameProduct.createdAt &&
+          selectedFrameProduct.updatedAt &&
+          selectedFrameProduct.barcode &&
+          selectedFrameProduct.sku &&
+          selectedFrameProduct.name &&
+          selectedFrameProduct.category &&
+          selectedFrameProduct.storeId &&
+          typeof selectedFrameProduct.costPrice === 'number' &&
+          selectedFrameProduct.costPrice >= 0 &&
+          typeof selectedFrameProduct.salePrice === 'number' &&
+          selectedFrameProduct.salePrice >= 0 &&
+          typeof selectedFrameProduct.stockQty === 'number' &&
+          selectedFrameProduct.stockQty >= 0 &&
+          typeof selectedFrameProduct.minStock === 'number' &&
+          selectedFrameProduct.minStock >= 0
+      );
+
       const shouldReserveFrame =
+        !isCloseSale &&
         !isCustomerFrame &&
         Boolean(selectedFrameProduct) &&
         selectedFrameProduct!.category !== 'servico';
-      const canBatchReserveFrame =
-        shouldReserveFrame &&
-        Boolean(
-          selectedFrameProduct?.ownerId === uid &&
-            selectedFrameProduct?.createdAt &&
-            selectedFrameProduct?.barcode &&
-            selectedFrameProduct?.sku &&
-            selectedFrameProduct?.storeId &&
-            typeof selectedFrameProduct?.costPrice === 'number' &&
-            typeof selectedFrameProduct?.salePrice === 'number' &&
-            typeof selectedFrameProduct?.stockQty === 'number' &&
-            typeof selectedFrameProduct?.minStock === 'number'
-        );
 
-      if (canBatchReserveFrame && selectedFrameProduct) {
+      let createdSaleObj: Sale | null = null;
+      let saleNumber = '';
+      let saleId = '';
+      const nonBatchProductUpdates: { id: string; stockQty: number; reservedQty?: number }[] = [];
+
+      const supportsInstallments =
+        effectivePaymentMethod === 'credito' ||
+        effectivePaymentMethod === 'crediario' ||
+        effectivePaymentMethod === 'link_pagamento' ||
+        effectivePaymentMethod === 'boleto';
+      const normalizedInstallments = supportsInstallments
+        ? Math.max(1, Math.min(36, Math.round(effectiveInstallmentsCount) || 1))
+        : 1;
+
+      if (isCloseSale && embeddedParams) {
+        saleId = makeSafeId('sale');
+        const maxSaleNum = embeddedParams.existingSaleNumbers.reduce(
+          (max, num) => Math.max(max, parseInt(num.replace(/\D/g, ''), 10) || 0),
+          2091 + embeddedParams.salesCount
+        );
+        saleNumber = `VD-${maxSaleNum + 1}`.slice(0, 24);
+        const commRate = Math.max(0, Math.min(100, Number(embeddedParams.commissionRate) || 0));
+        const commAmount = Number(((amountChargedNow * commRate) / 100).toFixed(2));
+        const osItemDesc = `${orderNumber} · ${frameDescription.trim()} + ${lensDescription.trim()}`;
+        const itemsSummary = [
+          osItemDesc,
+          ...extraCartItems.map((i) => `${i.qty}x ${i.name}`),
+        ]
+          .join(' · ')
+          .slice(0, 400);
+
+        const salePayload = {
+          ownerId: uid,
+          saleNumber,
+          storeId: effectiveStoreId,
+          customerId: resolvedCustomerId,
+          customerName: resolvedCustomerName,
+          serviceOrderId: osId,
+          sellerId: (effectiveSeller?.id || '').slice(0, 128),
+          sellerName: (effectiveSeller?.name || 'Balcão').slice(0, 80),
+          commissionRate: commRate,
+          commissionAmount: commAmount,
+          paymentMethod: effectivePaymentMethod,
+          installmentsCount: Math.min(12, normalizedInstallments),
+          totalAmount: amountChargedNow,
+          discountAmount: effectiveDiscountTotal,
+          fiscalStatus:
+            embeddedParams.fiscalType === 'nenhuma' ? 'nao_solicitada' : 'pendente',
+          fiscalType: embeddedParams.fiscalType,
+          fiscalNumber: '',
+          itemsSummary,
+          status:
+            effectivePaymentMethod === 'crediario' || effectivePaymentMethod === 'boleto'
+              ? 'crediario'
+              : 'pago',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        const salePath = `shops/${shop.id}/sales/${saleId}`;
+        batchOps.push({ operation: 'create', collection: 'sales', path: salePath });
+        batch.set(doc(db, 'shops', shop.id, 'sales', saleId), salePayload);
+        createdSaleObj = {
+          id: saleId,
+          ...(salePayload as unknown as Omit<Sale, 'id'>),
+        };
+
+        // Baixa atômica de estoque da armação + produtos extras
+        const stockDeductionMap = new Map<string, number>();
+        for (const item of extraCartItems) {
+          if (!item.productId) continue;
+          const prod = products.find((p) => p.id === item.productId);
+          if (prod && prod.category !== 'servico') {
+            stockDeductionMap.set(prod.id, (stockDeductionMap.get(prod.id) || 0) + item.qty);
+          }
+        }
+        if (!isCustomerFrame && selectedFrameProduct && selectedFrameProduct.category !== 'servico') {
+          stockDeductionMap.set(
+            selectedFrameProduct.id,
+            (stockDeductionMap.get(selectedFrameProduct.id) || 0) + 1
+          );
+        }
+
+        stockDeductionMap.forEach((qtyToDeduct, prodId) => {
+          const prod = products.find((p) => p.id === prodId);
+          if (!prod) return;
+          const nextStock = Math.max(0, prod.stockQty - qtyToDeduct);
+          if (
+            prod.ownerId === uid &&
+            prod.createdAt &&
+            prod.updatedAt &&
+            prod.barcode &&
+            prod.sku &&
+            prod.name &&
+            prod.category &&
+            prod.storeId
+          ) {
+            const prodPath = `shops/${shop.id}/products/${prod.id}`;
+            batchOps.push({ operation: 'update', collection: 'products', path: prodPath });
+            batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
+              stockQty: nextStock,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            nonBatchProductUpdates.push({ id: prod.id, stockQty: nextStock });
+          }
+        });
+
+        if (embeddedParams.openCashRegister) {
+          const isCash = effectivePaymentMethod === 'dinheiro';
+          const cxPath = `shops/${shop.id}/cashRegisters/${embeddedParams.openCashRegister.id}`;
+          batchOps.push({ operation: 'update', collection: 'cashRegisters', path: cxPath });
+          batch.update(doc(db, 'shops', shop.id, 'cashRegisters', embeddedParams.openCashRegister.id), {
+            cashSalesTotal:
+              (Number(embeddedParams.openCashRegister.cashSalesTotal) || 0) +
+              (isCash ? amountChargedNow : 0),
+            pixCardTotal:
+              (Number(embeddedParams.openCashRegister.pixCardTotal) || 0) +
+              (!isCash ? amountChargedNow : 0),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (effectivePaymentMethod === 'crediario' || effectivePaymentMethod === 'boleto') {
+          const instCount = Math.min(12, normalizedInstallments);
+          const baseAmt = Number((amountChargedNow / instCount).toFixed(2));
+          for (let idx = 1; idx <= instCount; idx++) {
+            const instId = makeSafeId(`inst_${idx}`);
+            const amount =
+              idx === instCount
+                ? Number((amountChargedNow - baseAmt * (instCount - 1)).toFixed(2))
+                : baseAmt;
+            const instPath = `shops/${shop.id}/installments/${instId}`;
+            batchOps.push({ operation: 'create', collection: 'installments', path: instPath });
+            batch.set(doc(db, 'shops', shop.id, 'installments', instId), {
+              ownerId: uid,
+              saleId,
+              saleNumber,
+              customerId: resolvedCustomerId,
+              customerName: resolvedCustomerName,
+              customerPhone: resolvedCustomerPhone,
+              storeId: effectiveStoreId,
+              installmentNumber: idx,
+              totalInstallments: instCount,
+              dueDate: addDaysISO(idx * 30),
+              amount,
+              status: 'aberto',
+              paidDate: '',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else if (shouldReserveFrame && isValidStockFrameDoc && selectedFrameProduct) {
+        const prodPath = `shops/${shop.id}/products/${selectedFrameProduct.id}`;
+        batchOps.push({ operation: 'update', collection: 'products', path: prodPath });
         batch.update(doc(db, 'shops', shop.id, 'products', selectedFrameProduct.id), {
           reservedQty: (selectedFrameProduct.reservedQty || 0) + 1,
           updatedAt: serverTimestamp(),
         });
       }
 
-      const osId = makeSafeId('os');
-      const maxOsNumber = existingOrderNumbers.reduce(
-        (max, num) => Math.max(max, parseInt(num.replace(/\D/g, ''), 10) || 0),
-        1001 + ordersCount
-      );
-      const orderNumber = `OS-${maxOsNumber + 1}`;
+      const resolvedOsStatus: ServiceOrderStatus = isCloseSale
+        ? 'montagem'
+        : effectiveStatus === 'aprovado'
+          ? 'aprovado'
+          : 'orcamento';
+
       const osPayload = {
         ownerId: uid,
         orderNumber,
-        storeId: resolvedStoreId,
+        storeId: effectiveStoreId,
         customerId: resolvedCustomerId,
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
@@ -671,45 +1020,49 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         isSolarNoRx,
         isCustomerFrame,
         frameDamageChecklist: isCustomerFrame ? combinedDamageChecklist : '',
-        sellerId: selectedSeller?.id || '',
-        sellerName: (selectedSeller?.name || '').slice(0, 80),
+        sellerId: (effectiveSeller?.id || '').slice(0, 128),
+        sellerName: (effectiveSeller?.name || '').slice(0, 80),
         assemblerName: assemblyType === 'montagem_propria' ? 'Oficina Própria' : '',
         frameDescription: frameDescription.trim().slice(0, 120),
-        frameProductId: isCustomerFrame ? '' : frameProductId,
-        frameReserved: shouldReserveFrame,
+        frameProductId: isCustomerFrame ? '' : frameProductId.slice(0, 128),
+        frameReserved: isCloseSale ? false : shouldReserveFrame,
         lensDescription: lensDescription.trim().slice(0, 160),
         treatments: combinedTreatments || 'Sem tratamento',
         assemblyType,
         labName: labName.trim().slice(0, 80),
         labOrderCode: labOrderCode.trim().slice(0, 40),
-        dueDate: dueDate.slice(0, 12),
-        status: resolvedStatus,
+        dueDate: effectiveDueDate,
+        status: resolvedOsStatus,
         stageHistory: appendStageHistory(undefined, {
-          stage: resolvedStatus,
+          stage: resolvedOsStatus,
           at: `${todayISO()} ${nowTimeBR()}`,
-          by: selectedSeller?.name || activeOperator?.name || 'Balcão',
+          by: effectiveSeller?.name || activeOperator?.name || 'Balcão',
+          ...(isCloseSale ? { note: `Fechamento PDV (${saleNumber})` } : {}),
         }),
-        totalAmount: netTotalNum,
-        discountAmount: discountNum,
-        discountPercent: Math.min(100, Math.max(0, discountCheck.percent || 0)),
-        depositAmount: depositNum,
-        paymentMethod,
-        installmentsCount:
-          paymentMethod === 'credito' ||
-          paymentMethod === 'crediario' ||
-          paymentMethod === 'link_pagamento' ||
-          paymentMethod === 'boleto'
-            ? Math.max(1, Math.min(36, Math.round(installmentsCount) || 1))
-            : 1,
-        paymentRecorded: false,
-        stockDeducted: false,
-        commissionRecorded: false,
+        totalAmount: effectiveOsNetTotal,
+        discountAmount: osDiscountShare,
+        discountPercent: Number(
+          Math.min(100, Math.max(0, effectiveDiscountCheck.percent || 0)).toFixed(2)
+        ),
+        depositAmount: isCloseSale
+          ? isPartialDepositSale
+            ? effectiveDeposit
+            : effectiveOsNetTotal
+          : effectiveDeposit,
+        paymentMethod: effectivePaymentMethod,
+        installmentsCount: normalizedInstallments,
+        paymentRecorded: isCloseSale,
+        ...(isCloseSale ? { paidSaleId: saleId } : {}),
+        stockDeducted: isCloseSale,
+        commissionRecorded: isCloseSale,
         whatsappNotified: false,
-        notes: orderNotes.trim().slice(0, 400),
+        notes: effectiveOrderNotes,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
 
+      const osPath = `shops/${shop.id}/serviceOrders/${osId}`;
+      batchOps.push({ operation: 'create', collection: 'serviceOrders', path: osPath });
       batch.set(doc(db, 'shops', shop.id, 'serviceOrders', osId), osPayload);
       await batch.commit();
 
@@ -732,23 +1085,51 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         updateDoc(
           doc(db, 'shops', shop.id, 'customers', resolvedCustomerId),
           custPatch
-        ).catch(() => undefined);
+        ).catch((secErr) =>
+          logFirestoreError(
+            secErr,
+            OperationType.UPDATE,
+            `shops/${shop.id}/customers/${resolvedCustomerId}`
+          )
+        );
       }
 
-      if (shouldReserveFrame && !canBatchReserveFrame && selectedFrameProduct) {
+      if (!isCloseSale && shouldReserveFrame && !isValidStockFrameDoc && selectedFrameProduct) {
         updateDoc(doc(db, 'shops', shop.id, 'products', selectedFrameProduct.id), {
           reservedQty: (selectedFrameProduct.reservedQty || 0) + 1,
           updatedAt: serverTimestamp(),
-        }).catch(() => undefined);
+        }).catch((secErr) =>
+          logFirestoreError(
+            secErr,
+            OperationType.UPDATE,
+            `shops/${shop.id}/products/${selectedFrameProduct.id}`
+          )
+        );
       }
 
-      if (managerOverride && discountCheck.percent > discountCheck.maxAllowedPercent) {
+      for (const fallbackUpd of nonBatchProductUpdates) {
+        updateDoc(doc(db, 'shops', shop.id, 'products', fallbackUpd.id), {
+          stockQty: fallbackUpd.stockQty,
+          updatedAt: serverTimestamp(),
+        }).catch((secErr) =>
+          logFirestoreError(
+            secErr,
+            OperationType.UPDATE,
+            `shops/${shop.id}/products/${fallbackUpd.id}`
+          )
+        );
+      }
+
+      if (
+        effectiveManagerOverride &&
+        effectiveDiscountCheck.percent > effectiveDiscountCheck.maxAllowedPercent
+      ) {
         await onLogAudit?.({
           action: 'desconto_acima_limite',
-          targetType: 'serviceOrder',
-          targetLabel: orderNumber,
-          details: `Desconto de ${discountCheck.percent.toFixed(1)}% (${formatBRL(discountNum)}) liberado acima do teto de ${discountCheck.maxAllowedPercent}% (${operatorRole}) para ${resolvedCustomerName}.`,
-          storeId: resolvedStoreId,
+          targetType: isCloseSale ? 'sale' : 'serviceOrder',
+          targetLabel: isCloseSale ? `${saleNumber} (${orderNumber})` : orderNumber,
+          details: `Desconto de ${effectiveDiscountCheck.percent.toFixed(1)}% (${formatBRL(effectiveDiscountTotal)}) liberado acima do teto de ${effectiveDiscountCheck.maxAllowedPercent}% (${effectiveOperatorRole}) para ${resolvedCustomerName}.`,
+          storeId: effectiveStoreId,
         });
       }
 
@@ -756,19 +1137,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         id: osId,
         ...(osPayload as unknown as Omit<ServiceOrder, 'id'>),
       };
-      notify(
-        shouldReserveFrame
-          ? `${orderNumber} gravada com reserva automática da armação!`
-          : `${orderNumber} gravada para ${resolvedCustomerName}!`
-      );
-      if (sendToPOSAfterSaveRef.current && onSendCreatedToPOS) {
-        sendToPOSAfterSaveRef.current = false;
-        onSendCreatedToPOS(createdOrder);
-        return;
-      }
-      sendToPOSAfterSaveRef.current = false;
-      if (isHomeView) {
-        setLastCreatedOrder(createdOrder);
+
+      const resetOrderFormFields = () => {
         setFrameProductId('');
         setIsCustomerFrame(false);
         setSelectedDamageFlags([]);
@@ -784,7 +1154,44 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         setInstallmentsCount(1);
         setOrderNotes('');
         setStatus('orcamento');
-        if (typeof window !== 'undefined') {
+      };
+
+      if (isCloseSale && createdSaleObj) {
+        notify(
+          `Venda ${saleNumber} (${orderNumber}) fechada no Caixa — ${formatBRL(amountChargedNow)}!`
+        );
+        resetOrderFormFields();
+        embeddedParams?.onSaleCompleted?.(createdSaleObj);
+        onCreated(createdOrder);
+        return;
+      }
+
+      notify(
+        shouldReserveFrame
+          ? `${orderNumber} salva como orçamento com reserva da armação!`
+          : `${orderNumber} salva para ${resolvedCustomerName}!`
+      );
+
+      if (embeddedParams) {
+        resetOrderFormFields();
+        embeddedParams.onQuoteCompleted?.(createdOrder);
+        onCreated(createdOrder);
+        return;
+      }
+
+      if (sendToPOSAfterSaveRef.current && onSendCreatedToPOS) {
+        sendToPOSAfterSaveRef.current = false;
+        if (embeddedInPOS) {
+          resetOrderFormFields();
+        }
+        onSendCreatedToPOS(createdOrder);
+        return;
+      }
+      sendToPOSAfterSaveRef.current = false;
+      if (isHomeView || embeddedInPOS) {
+        setLastCreatedOrder(createdOrder);
+        resetOrderFormFields();
+        if (!embeddedInPOS && typeof window !== 'undefined') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
       }
@@ -794,49 +1201,93 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       const friendly = getFriendlyFirestoreError(err);
       setError(friendly);
       notify(friendly, 'error');
-      logFirestoreError(err, OperationType.WRITE, `shops/${shop.id}/serviceOrders`);
+      const collectionsSummary = Array.from(new Set(batchOps.map((b) => b.collection))).join(', ');
+      logFirestoreError(
+        err,
+        OperationType.WRITE,
+        collectionsSummary
+          ? `shops/${shop.id}/[${collectionsSummary}]`
+          : `shops/${shop.id}/serviceOrders`,
+        {
+          batchOperations: batchOps,
+          payloadSummary: {
+            mode: embeddedParams?.mode || 'standalone',
+            isCloseSale,
+            paymentMethod: effectivePaymentMethod,
+            installmentsCount: effectiveInstallmentsCount,
+            isSolarNoRx,
+            isCustomerFrame,
+            fiscalType: embeddedParams?.fiscalType || 'none',
+            hasOpenCashRegister: Boolean(embeddedParams?.openCashRegister),
+            extraCartItemsCount: extraCartItems.length,
+          },
+        }
+      );
     } finally {
       submitLockRef.current = false;
       setSaving(false);
     }
   };
 
+  useEffect(() => {
+    if (embeddedActionRef) {
+      embeddedActionRef.current = (params: EmbeddedOrderCheckoutParams) =>
+        executeOrderAction(params);
+    }
+    return () => {
+      if (embeddedActionRef) {
+        embeddedActionRef.current = null;
+      }
+    };
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeOrderAction();
+  };
+
   const inputClass =
     'w-full px-3 py-2 text-sm bg-[#050506] text-slate-100 border border-[#D4AF37]/25 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#F5C451]';
 
   return (
-    <form noValidate onSubmit={handleSubmit} className="max-w-5xl mx-auto space-y-5 ideal-pop">
+    <form
+      noValidate
+      onSubmit={handleSubmit}
+      className={`${embeddedInPOS ? 'w-full' : 'max-w-5xl mx-auto'} space-y-5 ideal-pop`}
+    >
       {/* Cabeçalho minimalista */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          {!isHomeView && (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="p-2 rounded-lg tech-surface border border-[#D4AF37]/25 text-slate-300 hover:text-[#F5C451] hover:border-[#F5C451]/60 cursor-pointer"
-              aria-label="Voltar para lista de OS"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <h1 className="font-display text-lg sm:text-xl font-bold uppercase tracking-wide text-white truncate">
-            {isHomeView ? 'Vendas / Novo Orçamento & OS' : 'Nova Ordem de Serviço'}
-          </h1>
-        </div>
+      {!embeddedInPOS && (
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            {!isHomeView && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="p-2 rounded-lg tech-surface border border-[#D4AF37]/25 text-slate-300 hover:text-[#F5C451] hover:border-[#F5C451]/60 cursor-pointer"
+                aria-label="Voltar para lista de OS"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <h1 className="font-display text-lg sm:text-xl font-bold uppercase tracking-wide text-white truncate">
+              {isHomeView ? 'Vendas / Novo Orçamento & OS' : 'Nova Ordem de Serviço'}
+            </h1>
+          </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          {isHomeView && onOpenPOS && (
-            <button
-              type="button"
-              onClick={onOpenPOS}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 tech-surface hover:text-white border border-[#D4AF37]/25 rounded-lg hover:border-[#F5C451]/60 cursor-pointer whitespace-nowrap"
-            >
-              <ShoppingCart className="w-3.5 h-3.5 text-[#F5C451]" />
-              <span>Abrir Caixa</span>
-            </button>
-          )}
+          <div className="flex items-center gap-3 shrink-0">
+            {isHomeView && onOpenPOS && (
+              <button
+                type="button"
+                onClick={onOpenPOS}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 tech-surface hover:text-white border border-[#D4AF37]/25 rounded-lg hover:border-[#F5C451]/60 cursor-pointer whitespace-nowrap"
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-[#F5C451]" />
+                <span>Abrir Caixa</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {lastCreatedOrder && (
         <div className="bg-emerald-500/12 border border-emerald-500/35 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ideal-pop">
@@ -875,14 +1326,59 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Coluna Esquerda: Cliente, Produto/Lente e Grau opcional */}
-        <div className="lg:col-span-8 tech-surface border border-[#D4AF37]/20 rounded-xl divide-y divide-white/10">
-          {/* 1. Cliente */}
-          <section className="p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-white">Cliente</h2>
-              <div className="inline-flex items-center gap-1 p-0.5 tech-inset border border-[#D4AF37]/20 rounded-lg">
+      <div className={embeddedInPOS ? 'space-y-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'}>
+        {/* Coluna Esquerda: Cliente (somente standalone), Produto/Lente e Grau opcional */}
+        <div
+          className={`${
+            embeddedInPOS ? '' : 'lg:col-span-8'
+          } tech-surface border border-[#D4AF37]/20 rounded-xl divide-y divide-white/10`}
+        >
+          {embeddedInPOS ? (
+            !selectedCustomer ? (
+              <div className="px-4 py-3 bg-[#F5C451]/10 border-b border-[#F5C451]/30 rounded-t-xl flex items-center gap-2 text-xs text-amber-200">
+                <AlertTriangle className="w-4 h-4 text-[#F5C451] shrink-0" />
+                <span>
+                  Selecione ou cadastre um cliente no bloco <strong className="text-white">1 · Cliente</strong> acima para lançar a O.S.
+                </span>
+              </div>
+            ) : !selectedCustomer.birthDate || !isValidWhatsAppPhone(selectedCustomer.phone) ? (
+              <div className="p-4 bg-[#F5C451]/10 space-y-2.5 text-xs text-slate-200 rounded-t-xl">
+                <div className="flex items-center gap-2 font-medium text-[#F5C451]">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Complete os dados obrigatórios de {selectedCustomer.name} para salvar a O.S.:
+                  </span>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {!isValidWhatsAppPhone(selectedCustomer.phone) && (
+                    <input
+                      type="text"
+                      maxLength={24}
+                      value={inlinePhone}
+                      onChange={(e) => setInlinePhone(e.target.value)}
+                      placeholder="WhatsApp com DDD *"
+                      aria-label="Completar WhatsApp do cliente"
+                      className={`${inputClass} font-mono`}
+                    />
+                  )}
+                  {!selectedCustomer.birthDate && (
+                    <input
+                      type="date"
+                      value={inlineBirth}
+                      onChange={(e) => setInlineBirth(e.target.value)}
+                      aria-label="Completar data de nascimento do cliente"
+                      className={inputClass}
+                    />
+                  )}
+                </div>
+              </div>
+            ) : null
+          ) : (
+            /* 1. Cliente (modo standalone) */
+            <section className="p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-white">Cliente</h2>
+                <div className="inline-flex items-center gap-1 p-0.5 tech-inset border border-[#D4AF37]/20 rounded-lg">
                 <button
                   type="button"
                   onClick={() => {
@@ -1122,7 +1618,8 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                 </div>
               </div>
             )}
-          </section>
+            </section>
+          )}
 
           {/* 2. Óculos (Armação e Lente) */}
           <section className="p-5 space-y-3">
@@ -1586,9 +2083,12 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           </section>
         </div>
 
-        {/* Coluna Direita: Valor, Desconto c/ Trava, Entrega e Ação */}
+        {/* Coluna Direita (somente modo standalone — no modo unificado vive dentro do Caixa PDV) */}
+        {!embeddedInPOS && (
         <aside className="lg:col-span-4 tech-surface border border-[#D4AF37]/20 rounded-xl p-5 space-y-4 lg:sticky lg:top-20">
-          <h2 className="text-sm font-semibold text-white">Valor e Entrega</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-white">Valor e Entrega</h2>
+          </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
@@ -1887,6 +2387,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             )}
           </div>
         </aside>
+        )}
       </div>
     </form>
   );
