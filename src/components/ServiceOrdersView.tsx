@@ -13,15 +13,21 @@ import {
   ShieldAlert,
   CheckCircle2,
   Banknote,
+  MessageCircle,
+  ShieldCheck,
+  RotateCcw,
+  Ban,
 } from 'lucide-react';
-import { deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { BRAND_LOGO_URL } from '../App';
 import { IdealBrandMark } from './IdealBrandMark';
 import { NewOrderWorkbench } from './NewOrderWorkbench';
+import { QrCodeSvg } from './QrCodeSvg';
 import {
   AssemblyType,
+  AuditActionType,
   Customer,
   LENS_TYPE_LABELS,
   OS_STATUS_LABELS,
@@ -35,9 +41,14 @@ import {
   StaffMember,
   StoreUnit,
   addDaysISO,
+  appendStageHistory,
+  buildWhatsAppHref,
   formatBRL,
   formatDateBR,
   isOrderPaidInFinance,
+  isValidWhatsAppPhone,
+  nowTimeBR,
+  parseStageHistory,
   todayISO,
 } from '../types/optical';
 
@@ -58,16 +69,31 @@ interface Props {
   openNewWorkbenchSignal?: number;
   onClearPrefill: () => void;
   onSendOrderToPOS: (order: ServiceOrder) => void;
+  onLogAudit?: (params: {
+    action: AuditActionType;
+    targetType: string;
+    targetLabel: string;
+    details: string;
+    storeId?: string;
+  }) => Promise<void> | void;
 }
 
 const NEXT_STAGE_SHORT_LABEL: Partial<Record<ServiceOrderStatus, string>> = {
-  orcamento: 'Aprovado',
+  orcamento: 'Converter em OS',
   aprovado: 'Em Montagem',
   laboratorio: 'Em Montagem',
   lente_chegou: 'Em Montagem',
-  montagem: 'Pronto',
+  montagem: 'Conferência',
+  conferencia: 'Pronto (Conferir)',
   pronto: 'Entregue',
 };
+
+const FINANCE_REQUIRED_STAGES: ServiceOrderStatus[] = [
+  'montagem',
+  'conferencia',
+  'pronto',
+  'entregue',
+];
 
 function getNextStage(status: ServiceOrderStatus): ServiceOrderStatus | null {
   if (status === 'laboratorio' || status === 'lente_chegou') {
@@ -77,6 +103,33 @@ function getNextStage(status: ServiceOrderStatus): ServiceOrderStatus | null {
   if (idx === -1 || idx >= OS_STATUS_ORDER.length - 1) return null;
   return OS_STATUS_ORDER[idx + 1];
 }
+
+const OsBarcodeSvg: React.FC<{ code: string }> = ({ code }) => {
+  const bars: { x: number; w: number }[] = [];
+  let cursor = 2;
+  const normalized = (code || 'OS-0000').slice(0, 18);
+  for (let i = 0; i < normalized.length; i++) {
+    const c = normalized.charCodeAt(i);
+    const w1 = (c % 2) + 1;
+    const g1 = ((c >> 2) % 2) + 1;
+    const w2 = ((c >> 3) % 2) + 1;
+    bars.push({ x: cursor, w: w1 });
+    cursor += w1 + g1;
+    bars.push({ x: cursor, w: w2 });
+    cursor += w2 + 2;
+  }
+  return (
+    <svg
+      viewBox={`0 0 ${Math.max(100, cursor + 2)} 28`}
+      className="w-36 h-7 text-slate-900"
+      aria-label={`Código de barras ${code}`}
+    >
+      {bars.map((b, i) => (
+        <rect key={i} x={b.x} y={2} width={b.w} height={22} fill="currentColor" />
+      ))}
+    </svg>
+  );
+};
 
 export const ServiceOrdersView: React.FC<Props> = ({
   uid,
@@ -95,6 +148,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
   openNewWorkbenchSignal,
   onClearPrefill,
   onSendOrderToPOS,
+  onLogAudit,
 }) => {
   const { notify } = useToast();
   const actionLockRef = useRef(false);
@@ -111,6 +165,16 @@ export const ServiceOrdersView: React.FC<Props> = ({
   const [printOrder, setPrintOrder] = useState<ServiceOrder | null>(null);
   const [logoError, setLogoError] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Modal obrigatório de Conferência Técnica (Lensômetro) antes de liberar "Pronto"
+  const [lensometryOrder, setLensometryOrder] = useState<ServiceOrder | null>(null);
+  const [chkGrau, setChkGrau] = useState(false);
+  const [chkEixo, setChkEixo] = useState(false);
+  const [chkDnpAltura, setChkDnpAltura] = useState(false);
+  const [chkAlinhamento, setChkAlinhamento] = useState(false);
+  const [chkSemRiscos, setChkSemRiscos] = useState(false);
+  const [chkBy, setChkBy] = useState(activeStaff?.name || 'Oficina Própria');
+  const [chkNotes, setChkNotes] = useState('');
 
   const isManager = activeStaff?.role === 'gerente';
   const sellers = staff.filter((s) => s.active && (s.role === 'vendedor' || s.role === 'gerente'));
@@ -188,12 +252,76 @@ export const ServiceOrdersView: React.FC<Props> = ({
     setONotes(o.notes || '');
   };
 
+  const openLensometryModal = (order: ServiceOrder) => {
+    setLensometryOrder(order);
+    setChkGrau(false);
+    setChkEixo(false);
+    setChkDnpAltura(false);
+    setChkAlinhamento(false);
+    setChkSemRiscos(false);
+    setChkBy(activeStaff?.name || order.assemblerName || 'Oficina Própria');
+    setChkNotes('');
+  };
+
+  const handleConfirmLensometry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lensometryOrder || actionLockRef.current) return;
+    if (!chkGrau || !chkEixo || !chkDnpAltura || !chkAlinhamento || !chkSemRiscos) {
+      notify('Marque todos os 5 itens obrigatórios do lensômetro antes de liberar para retirada.', 'error');
+      return;
+    }
+    const checker = chkBy.trim().slice(0, 80) || activeStaff?.name || 'Conferente';
+    const nextHistory = appendStageHistory(lensometryOrder.stageHistory, {
+      stage: 'pronto',
+      at: `${todayISO()} ${nowTimeBR()}`,
+      by: checker,
+      note: 'Conferência óptica aprovada',
+    });
+    const summary = `Conferência OK (Grau, Eixo, DNP/Altura, Alinhamento, Sem riscos)${chkNotes.trim() ? ` · ${chkNotes.trim()}` : ''}`.slice(0, 300);
+
+    actionLockRef.current = true;
+    setSaving(true);
+    try {
+      await updateDoc(doc(db, 'shops', shop.id, 'serviceOrders', lensometryOrder.id), {
+        status: 'pronto',
+        stageHistory: nextHistory,
+        lensometryChecked: true,
+        lensometrySummary: summary,
+        lensometryCheckedBy: checker,
+        updatedAt: serverTimestamp(),
+      });
+      notify(`${lensometryOrder.orderNumber} aprovada na conferência óptica e pronta p/ retirada!`);
+      setLensometryOrder(null);
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `shops/${shop.id}/serviceOrders/${lensometryOrder.id}`
+      );
+    } finally {
+      setSaving(false);
+      actionLockRef.current = false;
+    }
+  };
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingOrder || actionLockRef.current) return;
 
-    const requiresFinance = ['montagem', 'pronto', 'entregue'].includes(oStatus);
-    if (requiresFinance && !isOrderPaidInFinance(editingOrder, sales)) {
+    if (editingOrder.status === 'entregue' && oStatus !== 'entregue' && oStatus !== 'garantia') {
+      notify('O.S. já entregue só pode avançar para "Garantia / Refação".', 'error');
+      return;
+    }
+
+    if (oStatus === 'pronto' && !editingOrder.lensometryChecked) {
+      notify('Para mover para "Pronto p/ Retirada", conclua o checklist obrigatório do lensômetro.', 'error');
+      const target = editingOrder;
+      setEditingOrder(null);
+      openLensometryModal(target);
+      return;
+    }
+
+    if (FINANCE_REQUIRED_STAGES.includes(oStatus) && !isOrderPaidInFinance(editingOrder, sales)) {
       notify(
         'Pagamento ou crediário não registrado no Financeiro. Confirme no Caixa antes de enviar para Em Montagem.',
         'error'
@@ -202,6 +330,15 @@ export const ServiceOrdersView: React.FC<Props> = ({
     }
 
     const seller = staff.find((s) => s.id === oSellerId);
+    const nextHistory =
+      oStatus !== editingOrder.status
+        ? appendStageHistory(editingOrder.stageHistory, {
+            stage: oStatus,
+            at: `${todayISO()} ${nowTimeBR()}`,
+            by: activeStaff?.name || seller?.name || 'Balcão',
+          })
+        : editingOrder.stageHistory || '';
+
     actionLockRef.current = true;
     setSaving(true);
     try {
@@ -221,6 +358,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
         labOrderCode: oLabCode.trim().slice(0, 40),
         dueDate: oDueDate.slice(0, 12),
         status: oStatus,
+        stageHistory: nextHistory,
         totalAmount: Math.max(0, Number(oTotal) || 0),
         depositAmount: Math.max(0, Number(oDeposit) || 0),
         whatsappNotified: editingOrder.whatsappNotified,
@@ -247,7 +385,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
     if (!nextStatus) return;
 
     if (
-      ['montagem', 'pronto', 'entregue'].includes(nextStatus) &&
+      FINANCE_REQUIRED_STAGES.includes(nextStatus) &&
       !isOrderPaidInFinance(order, sales)
     ) {
       notify(
@@ -257,13 +395,57 @@ export const ServiceOrdersView: React.FC<Props> = ({
       return;
     }
 
+    if (nextStatus === 'pronto' && !order.lensometryChecked) {
+      openLensometryModal(order);
+      return;
+    }
+
+    const nextHistory = appendStageHistory(order.stageHistory, {
+      stage: nextStatus,
+      at: `${todayISO()} ${nowTimeBR()}`,
+      by: activeStaff?.name || 'Balcão',
+    });
+
     actionLockRef.current = true;
     try {
-      await updateDoc(doc(db, 'shops', shop.id, 'serviceOrders', order.id), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
-      notify(`${order.orderNumber} movida para "${OS_STATUS_LABELS[nextStatus]}".`);
+      if (nextStatus === 'entregue') {
+        const batch = writeBatch(db);
+        const prod = order.frameProductId
+          ? products.find((p) => p.id === order.frameProductId)
+          : undefined;
+        batch.update(doc(db, 'shops', shop.id, 'serviceOrders', order.id), {
+          status: 'entregue',
+          stageHistory: nextHistory,
+          stockDeducted: true,
+          frameReserved: false,
+          updatedAt: serverTimestamp(),
+        });
+        if (prod && prod.category !== 'servico') {
+          const nextStock = !order.stockDeducted
+            ? Math.max(0, prod.stockQty - 1)
+            : prod.stockQty;
+          const nextReserved = order.frameReserved
+            ? Math.max(0, (prod.reservedQty || 0) - 1)
+            : prod.reservedQty || 0;
+          batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
+            stockQty: nextStock,
+            reservedQty: nextReserved,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } else {
+        await updateDoc(doc(db, 'shops', shop.id, 'serviceOrders', order.id), {
+          status: nextStatus,
+          stageHistory: nextHistory,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      notify(
+        order.status === 'orcamento'
+          ? `Orçamento ${order.orderNumber} convertido em Ordem de Serviço!`
+          : `${order.orderNumber} movida para "${OS_STATUS_LABELS[nextStatus]}".`
+      );
     } catch (error) {
       handleFirestoreError(
         error,
@@ -280,10 +462,17 @@ export const ServiceOrdersView: React.FC<Props> = ({
     const idx = OS_STATUS_ORDER.indexOf(order.status);
     if (idx <= 0) return;
     const prevStatus = OS_STATUS_ORDER[idx - 1];
+    const nextHistory = appendStageHistory(order.stageHistory, {
+      stage: prevStatus,
+      at: `${todayISO()} ${nowTimeBR()}`,
+      by: activeStaff?.name || 'Balcão',
+      note: 'Retorno de etapa',
+    });
     actionLockRef.current = true;
     try {
       await updateDoc(doc(db, 'shops', shop.id, 'serviceOrders', order.id), {
         status: prevStatus,
+        stageHistory: nextHistory,
         updatedAt: serverTimestamp(),
       });
       notify(`${order.orderNumber} retornada para "${OS_STATUS_LABELS[prevStatus]}".`, 'info');
@@ -298,12 +487,111 @@ export const ServiceOrdersView: React.FC<Props> = ({
     }
   };
 
+  const markWhatsappNotified = async (order: ServiceOrder) => {
+    if (order.whatsappNotified) return;
+    try {
+      await updateDoc(doc(db, 'shops', shop.id, 'serviceOrders', order.id), {
+        whatsappNotified: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // ignora erro secundário de flag ao abrir link externo
+    }
+  };
+
+  const handleOpenWarranty = async (order: ServiceOrder) => {
+    if (actionLockRef.current) return;
+    actionLockRef.current = true;
+    try {
+      const nextHistory = appendStageHistory(order.stageHistory, {
+        stage: 'garantia',
+        at: `${todayISO()} ${nowTimeBR()}`,
+        by: activeStaff?.name || 'Balcão',
+        note: 'Garantia / Refação acionada',
+      });
+      await updateDoc(doc(db, 'shops', shop.id, 'serviceOrders', order.id), {
+        status: 'garantia',
+        stageHistory: nextHistory,
+        updatedAt: serverTimestamp(),
+      });
+      notify(`${order.orderNumber} marcada como Garantia / Refação.`, 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `shops/${shop.id}/serviceOrders/${order.id}`);
+    } finally {
+      actionLockRef.current = false;
+    }
+  };
+
+  const handleCancelOrder = async (order: ServiceOrder) => {
+    if (actionLockRef.current || order.status === 'entregue' || order.status === 'cancelado') return;
+    actionLockRef.current = true;
+    setSaving(true);
+    try {
+      const batch = writeBatch(db);
+      const nextHistory = appendStageHistory(order.stageHistory, {
+        stage: 'cancelado',
+        at: `${todayISO()} ${nowTimeBR()}`,
+        by: activeStaff?.name || 'Balcão',
+        note: 'O.S. cancelada',
+      });
+      batch.update(doc(db, 'shops', shop.id, 'serviceOrders', order.id), {
+        status: 'cancelado',
+        stageHistory: nextHistory,
+        updatedAt: serverTimestamp(),
+      });
+      if (order.frameProductId && order.frameReserved && !order.stockDeducted) {
+        const prod = products.find((p) => p.id === order.frameProductId);
+        if (prod && prod.category !== 'servico') {
+          batch.update(doc(db, 'shops', shop.id, 'products', prod.id), {
+            reservedQty: Math.max(0, (prod.reservedQty || 0) - 1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      await onLogAudit?.({
+        action: 'cancelamento_os',
+        targetType: 'serviceOrder',
+        targetLabel: order.orderNumber,
+        details: `O.S. de ${order.customerName} (${formatBRL(order.totalAmount)}) cancelada.`,
+        storeId: order.storeId,
+      });
+      notify(`${order.orderNumber} cancelada e reserva liberada.`, 'info');
+      setEditingOrder(null);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `shops/${shop.id}/serviceOrders/${order.id}`);
+    } finally {
+      setSaving(false);
+      actionLockRef.current = false;
+    }
+  };
+
   const handleConfirmDeleteOrder = async () => {
     if (!deleteConfirmOrder || !isManager || actionLockRef.current) return;
     actionLockRef.current = true;
     setDeletingOrder(true);
     try {
+      if (
+        deleteConfirmOrder.frameProductId &&
+        deleteConfirmOrder.frameReserved &&
+        !deleteConfirmOrder.stockDeducted
+      ) {
+        const prod = products.find((p) => p.id === deleteConfirmOrder.frameProductId);
+        if (prod && prod.category !== 'servico') {
+          await updateDoc(doc(db, 'shops', shop.id, 'products', prod.id), {
+            reservedQty: Math.max(0, (prod.reservedQty || 0) - 1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
       await deleteDoc(doc(db, 'shops', shop.id, 'serviceOrders', deleteConfirmOrder.id));
+      await onLogAudit?.({
+        action: 'exclusao_os',
+        targetType: 'serviceOrder',
+        targetLabel: deleteConfirmOrder.orderNumber,
+        details: `O.S. de ${deleteConfirmOrder.customerName} (${formatBRL(deleteConfirmOrder.totalAmount)}) excluída pelo gerente.`,
+        storeId: deleteConfirmOrder.storeId,
+      });
       notify(`${deleteConfirmOrder.orderNumber} excluída pelo gerente.`, 'info');
       setDeleteConfirmOrder(null);
     } catch (error) {
@@ -352,6 +640,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
         initialPrescription={initialRx}
         onCancel={() => setCreatingNew(false)}
         onCreated={() => setCreatingNew(false)}
+        onLogAudit={onLogAudit}
       />
     );
   }
@@ -361,13 +650,13 @@ export const ServiceOrdersView: React.FC<Props> = ({
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 no-print">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">
+          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
             {viewMode === 'table'
               ? 'Pedidos e Ordens de Serviço'
-              : 'Etapas O.S. e Bancada de Montagem'}
+              : 'Etapas O.S., Laboratório & Lensômetro'}
           </h1>
-          <p className="text-sm text-slate-400">
-            Fluxo obrigatório POP-001: Orçamento → Aprovado → Em Montagem → Pronto p/ Retirada → Entregue.
+          <p className="text-sm text-slate-500">
+            Fluxo ótico: Orçamento → Aguardando Lab → Em Montagem → Conferência Técnica → Pronto p/ Retirada → Entregue.
           </p>
         </div>
         <button
@@ -377,7 +666,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
             setInitialRx(null);
             setCreatingNew(true);
           }}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold tech-btn-gold rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Nova OS + Receita</span>
@@ -394,14 +683,14 @@ export const ServiceOrdersView: React.FC<Props> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar OS, cliente, armação ou cód..."
-              className="w-full pl-9 pr-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
+              className="w-full pl-9 pr-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
             />
           </div>
 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+            className="px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
           >
             <option value="all">Todas as etapas</option>
             {OS_STATUS_ORDER.map((st) => (
@@ -409,28 +698,30 @@ export const ServiceOrdersView: React.FC<Props> = ({
                 {OS_STATUS_LABELS[st]}
               </option>
             ))}
+            <option value="garantia">{OS_STATUS_LABELS.garantia}</option>
+            <option value="cancelado">{OS_STATUS_LABELS.cancelado}</option>
           </select>
         </div>
 
-        <div className="flex items-center gap-1 p-1 tech-surface border border-white/10 rounded-lg w-fit">
+        <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg w-fit">
           <button
             type="button"
             onClick={() => setViewMode('pipeline')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer border ideal-pill-pop ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ideal-pill-pop ${
               viewMode === 'pipeline'
-                ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                : 'text-slate-400 hover:text-white border-transparent'
+                ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
             }`}
           >
-            Quadro por Etapas
+            Quadro por Etapas (6)
           </button>
           <button
             type="button"
             onClick={() => setViewMode('table')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer border ideal-pill-pop ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ideal-pill-pop ${
               viewMode === 'table'
-                ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                : 'text-slate-400 hover:text-white border-transparent'
+                ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
             }`}
           >
             Lista Detalhada
@@ -438,277 +729,366 @@ export const ServiceOrdersView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Visualização Pipeline / Quadro (5 etapas obrigatórias POP-001) */}
+      {/* Visualização Pipeline / Quadro (6 etapas POP + Conferência Técnica) */}
       {viewMode === 'pipeline' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 no-print">
-          {OS_STATUS_ORDER.map((stage) => {
-            const stageOrders = filteredOrders.filter((o) =>
-              stage === 'aprovado'
-                ? o.status === 'aprovado' || o.status === 'laboratorio' || o.status === 'lente_chegou'
-                : o.status === stage
-            );
-            const isTerminal = stage === 'entregue';
-            return (
-              <div
-                key={stage}
-                className="tech-surface tech-reticle border border-white/10 rounded-xl p-3.5 space-y-3"
-              >
-                <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                  <span className="font-display text-sm font-semibold text-white">
-                    {OS_STATUS_LABELS[stage]}
-                  </span>
-                  <span className="font-mono text-xs font-bold text-[#FFD000] tabular-nums">
-                    {stageOrders.length}
-                  </span>
-                </div>
+        <div className="space-y-4 no-print">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+            {OS_STATUS_ORDER.map((stage) => {
+              const stageOrders = filteredOrders.filter((o) =>
+                stage === 'aprovado'
+                  ? o.status === 'aprovado' || o.status === 'laboratorio' || o.status === 'lente_chegou'
+                  : o.status === stage
+              );
+              const isTerminal = stage === 'entregue';
+              return (
+                <div
+                  key={stage}
+                  className="tech-surface tech-reticle border border-slate-200 rounded-xl p-3 space-y-3"
+                >
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <span className="font-display text-xs font-bold uppercase tracking-wide text-[#090B0E]">
+                      {OS_STATUS_LABELS[stage]}
+                    </span>
+                    <span className="font-mono text-xs font-bold text-amber-700 tabular-nums">
+                      {stageOrders.length}
+                    </span>
+                  </div>
 
-                {stageOrders.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">Sem pedidos</p>
-                ) : (
-                  <div className="space-y-3">
-                    {stageOrders.map((order) => {
-                      const remaining = Math.max(0, order.totalAmount - order.depositAmount);
-                      const stageIdx = OS_STATUS_ORDER.indexOf(order.status);
-                      const isPaid = isOrderPaidInFinance(order, sales);
-                      const nextStage = getNextStage(order.status);
-                      const nextShort = NEXT_STAGE_SHORT_LABEL[order.status];
-                      const needsPaymentFirst =
-                        nextStage !== null &&
-                        ['montagem', 'pronto', 'entregue'].includes(nextStage) &&
-                        !isPaid;
-                      const isOverdue = !isTerminal && Boolean(order.dueDate) && order.dueDate! < today;
-                      const isDueToday = !isTerminal && order.dueDate === today;
+                  {stageOrders.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-4 text-center">Sem pedidos</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {stageOrders.map((order) => {
+                        const remaining = Math.max(0, order.totalAmount - order.depositAmount);
+                        const stageIdx = OS_STATUS_ORDER.indexOf(order.status);
+                        const isPaid = isOrderPaidInFinance(order, sales);
+                        const nextStage = getNextStage(order.status);
+                        const nextShort = NEXT_STAGE_SHORT_LABEL[order.status];
+                        const needsPaymentFirst =
+                          nextStage !== null &&
+                          FINANCE_REQUIRED_STAGES.includes(nextStage) &&
+                          !isPaid;
+                        const isOverdue = !isTerminal && Boolean(order.dueDate) && order.dueDate! < today;
+                        const isDueToday = !isTerminal && order.dueDate === today;
 
-                      return (
-                        <div
-                          key={order.id}
-                          className="tech-inset border border-white/10 rounded-lg p-3 space-y-2.5 hover:border-[#FFD000]/45 transition-colors ideal-card-pop"
-                        >
-                          <div className="flex items-center justify-between gap-1 text-xs">
-                            <span className="font-mono font-bold text-[#FFD000] tabular-nums">
-                              {order.orderNumber}
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 font-mono tabular-nums ${
-                                isOverdue
-                                  ? 'text-rose-400 font-semibold'
-                                  : isDueToday
-                                  ? 'text-amber-300 font-semibold'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              {isOverdue ? (
-                                <AlertTriangle className="w-3 h-3" />
-                              ) : isDueToday ? (
-                                <Clock className="w-3 h-3" />
-                              ) : null}
-                              {isOverdue
-                                ? `Atrasada · ${formatDateBR(order.dueDate)}`
-                                : isDueToday
-                                ? 'Entrega hoje'
-                                : formatDateBR(order.dueDate)}
-                            </span>
-                          </div>
-
-                          <div>
-                            <p className="text-sm font-semibold text-white truncate">
-                              {order.customerName}
-                            </p>
-                            <p className="text-xs text-slate-300 truncate">
-                              {order.frameDescription}
-                            </p>
-                            <p className="text-xs text-slate-400 truncate">
-                              {order.lensDescription}
-                            </p>
-                            {order.prescriptionSummary && (
-                              <p className="text-[11px] font-mono text-slate-400 truncate mt-1">
-                                {order.prescriptionSummary}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="text-xs text-slate-400 flex items-center justify-between">
-                            <span>
-                              {order.assemblyType === 'montagem_propria'
-                                ? 'Montagem própria'
-                                : `Lab: ${order.labName || 'Externo'}`}
-                            </span>
-                            <span className="font-mono font-semibold text-white tabular-nums">
-                              {formatBRL(order.totalAmount)}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            {isPaid ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Financeiro OK
+                        return (
+                          <div
+                            key={order.id}
+                            className="tech-inset border border-slate-200 rounded-lg p-2.5 space-y-2 hover:border-amber-500/60 transition-colors ideal-card-pop"
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[11px]">
+                              <span className="font-mono font-bold text-amber-700 tabular-nums">
+                                {order.orderNumber}
                               </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
-                                <Banknote className="w-3 h-3" />
-                                Aguardando Caixa
-                              </span>
-                            )}
-                            {remaining > 0 && (
-                              <span className="font-mono text-amber-300 tabular-nums">
-                                Saldo {formatBRL(remaining)}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/10">
-                            {stageIdx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => revertStatus(order)}
-                                title="Recuar para etapa anterior"
-                                aria-label={`Recuar etapa da ${order.orderNumber}`}
-                                className="p-1.5 text-xs text-slate-300 hover:text-white bg-white/[0.05] border border-white/15 rounded hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
-                              >
-                                <ArrowLeft className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            {!isTerminal && nextStage && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  needsPaymentFirst ? onSendOrderToPOS(order) : advanceStatus(order)
-                                }
-                                title={
-                                  needsPaymentFirst
-                                    ? 'Confirme o pagamento ou crediário no Caixa antes de montar'
-                                    : `Avançar para ${OS_STATUS_LABELS[nextStage]}`
-                                }
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
-                                  needsPaymentFirst
-                                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40 hover:bg-amber-500/30'
-                                    : 'text-[#090B0E] tech-btn-gold'
+                              <span
+                                className={`inline-flex items-center gap-1 font-mono tabular-nums ${
+                                  isOverdue
+                                    ? 'text-rose-600 font-semibold'
+                                    : isDueToday
+                                    ? 'text-amber-700 font-semibold'
+                                    : 'text-slate-500'
                                 }`}
                               >
-                                <span>
-                                  {needsPaymentFirst
-                                    ? 'Pagar no Caixa'
-                                    : `Avançar → ${nextShort}`}
+                                {isOverdue ? (
+                                  <AlertTriangle className="w-3 h-3" />
+                                ) : isDueToday ? (
+                                  <Clock className="w-3 h-3" />
+                                ) : null}
+                                {isOverdue
+                                  ? `Atrasada · ${formatDateBR(order.dueDate)}`
+                                  : isDueToday
+                                  ? 'Entrega hoje'
+                                  : formatDateBR(order.dueDate)}
+                              </span>
+                            </div>
+
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 truncate">
+                                {order.customerName}
+                              </p>
+                              <p className="text-[11px] text-slate-700 truncate">
+                                {order.frameDescription}
+                                {order.frameReserved && !order.stockDeducted ? ' · Res.' : ''}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {order.lensDescription}
+                              </p>
+                              {order.prescriptionSummary && (
+                                <p className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
+                                  {order.prescriptionSummary}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="text-[11px] text-slate-500 flex items-center justify-between">
+                              <span className="truncate">
+                                {order.assemblyType === 'montagem_propria'
+                                  ? 'Oficina própria'
+                                  : `Lab: ${order.labName || 'Externo'}`}
+                              </span>
+                              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                                {formatBRL(order.totalAmount)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              {isPaid ? (
+                                <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Financeiro OK
                                 </span>
-                                <ArrowRight className="w-3 h-3" />
-                              </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                                  <Banknote className="w-3 h-3" />
+                                  Caixa Pend.
+                                </span>
+                              )}
+                              {remaining > 0 && (
+                                <span className="font-mono text-amber-700 tabular-nums">
+                                  Saldo {formatBRL(remaining)}
+                                </span>
+                              )}
+                            </div>
+
+                            {order.lensometryChecked && (
+                              <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
+                                <ShieldCheck className="w-3 h-3" />
+                                <span>Lensômetro OK</span>
+                              </div>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(order)}
-                              className="px-2 py-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
-                            >
-                              Detalhes
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPrintOrder(order)}
-                              title="Imprimir Ficha de Montagem"
-                              aria-label={`Imprimir ${order.orderNumber}`}
-                              className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                            </button>
-                            {!isPaid && stage !== 'entregue' && (
+
+                            <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-slate-200">
+                              {stageIdx > 0 && !isTerminal && (
+                                <button
+                                  type="button"
+                                  onClick={() => revertStatus(order)}
+                                  title="Recuar para etapa anterior"
+                                  aria-label={`Recuar etapa da ${order.orderNumber}`}
+                                  className="p-1 text-xs text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded hover:bg-slate-50 cursor-pointer"
+                                >
+                                  <ArrowLeft className="w-3 h-3" />
+                                </button>
+                              )}
+                              {!isTerminal && nextStage && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    needsPaymentFirst ? onSendOrderToPOS(order) : advanceStatus(order)
+                                  }
+                                  title={
+                                    needsPaymentFirst
+                                      ? 'Confirme o pagamento ou crediário no Caixa antes de montar'
+                                      : `Avançar para ${OS_STATUS_LABELS[nextStage]}`
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded cursor-pointer ${
+                                    needsPaymentFirst
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
+                                      : 'tech-btn-gold'
+                                  }`}
+                                >
+                                  <span>
+                                    {needsPaymentFirst
+                                      ? 'Pagar no Caixa'
+                                      : order.status === 'orcamento'
+                                      ? 'Converter em OS'
+                                      : `→ ${nextShort}`}
+                                  </span>
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              )}
+                              {stage === 'pronto' && isValidWhatsAppPhone(order.customerPhone) && (
+                                <a
+                                  href={buildWhatsAppHref(
+                                    order.customerPhone,
+                                    `Olá, ${order.customerName.split(' ')[0]}! Seus óculos da ${order.orderNumber} já passaram pela conferência técnica na ${shop.name} e estão prontos para retirada!`
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => markWhatsappNotified(order)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100"
+                                  title="Notificar cliente no WhatsApp que está pronto"
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  <span>{order.whatsappNotified ? 'Reavisar' : 'Avisar Pronto'}</span>
+                                </a>
+                              )}
+                              {isTerminal && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenWarranty(order)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded hover:bg-amber-100 cursor-pointer"
+                                  title="Acionar Garantia / Refação"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Garantia</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => onSendOrderToPOS(order)}
-                                title="Cobrar no PDV"
-                                aria-label={`Cobrar ${order.orderNumber} no PDV`}
-                                className="p-1.5 text-[#FFD000] hover:text-[#FFE45E] cursor-pointer"
+                                onClick={() => openEditModal(order)}
+                                className="px-1.5 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                               >
-                                <ShoppingBag className="w-3.5 h-3.5" />
+                                Detalhes
                               </button>
-                            )}
-                            {isManager && (
                               <button
                                 type="button"
-                                onClick={() => setDeleteConfirmOrder(order)}
-                                title="Excluir OS (somente Gerente)"
-                                aria-label={`Excluir ${order.orderNumber}`}
-                                className="p-1.5 text-slate-500 hover:text-rose-400 cursor-pointer ml-auto"
+                                onClick={() => setPrintOrder(order)}
+                                title="Imprimir Ficha de Montagem"
+                                aria-label={`Imprimir ${order.orderNumber}`}
+                                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Printer className="w-3.5 h-3.5" />
                               </button>
-                            )}
+                              {!isPaid && !isTerminal && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSendOrderToPOS(order)}
+                                  title="Cobrar no PDV"
+                                  aria-label={`Cobrar ${order.orderNumber} no PDV`}
+                                  className="p-1 text-amber-700 hover:text-[#090B0E] cursor-pointer"
+                                >
+                                  <ShoppingBag className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isManager && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteConfirmOrder(order)}
+                                  title="Excluir OS (somente Gerente)"
+                                  aria-label={`Excluir ${order.orderNumber}`}
+                                  className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer ml-auto"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Garantias e Cancelamentos */}
+          {filteredOrders.some((o) => o.status === 'garantia' || o.status === 'cancelado') && (
+            <div className="tech-surface border border-slate-200 rounded-xl p-4 space-y-2.5">
+              <h3 className="font-display text-xs font-bold uppercase tracking-wider text-slate-600">
+                Garantia / Refação e Canceladas
+              </h3>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {filteredOrders
+                  .filter((o) => o.status === 'garantia' || o.status === 'cancelado')
+                  .map((order) => (
+                    <div
+                      key={order.id}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono font-bold text-[#090B0E]">
+                          {order.orderNumber} · {OS_STATUS_LABELS[order.status]}
+                        </p>
+                        <p className="text-slate-600 truncate">
+                          {order.customerName} · {order.frameDescription}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(order)}
+                        className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded cursor-pointer shrink-0"
+                      >
+                        Ver
+                      </button>
+                    </div>
+                  ))}
               </div>
-            );
-          })}
+            </div>
+          )}
         </div>
       ) : (
         /* Visualização Lista */
-        <div className="tech-surface border border-white/10 rounded-xl overflow-hidden no-print">
+        <div className="tech-surface border border-slate-200 rounded-xl overflow-hidden no-print">
           {filteredOrders.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-400">
+            <div className="p-10 text-center text-sm text-slate-500">
               Nenhuma ordem de serviço encontrada.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="tech-thead border-b border-white/10 text-xs text-slate-400">
+                <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
                   <tr>
-                    <th className="text-left font-medium px-4 py-2.5">OS</th>
-                    <th className="text-left font-medium px-4 py-2.5">Cliente</th>
-                    <th className="text-left font-medium px-4 py-2.5">Armação / Lente</th>
-                    <th className="text-left font-medium px-4 py-2.5">Financeiro</th>
-                    <th className="text-left font-medium px-4 py-2.5">Etapa</th>
-                    <th className="text-right font-medium px-4 py-2.5">Total</th>
-                    <th className="text-right font-medium px-4 py-2.5">Ações</th>
+                    <th className="text-left font-semibold px-4 py-2.5">OS</th>
+                    <th className="text-left font-semibold px-4 py-2.5">Cliente</th>
+                    <th className="text-left font-semibold px-4 py-2.5">Armação / Lente</th>
+                    <th className="text-left font-semibold px-4 py-2.5">Financeiro</th>
+                    <th className="text-left font-semibold px-4 py-2.5">Etapa</th>
+                    <th className="text-right font-semibold px-4 py-2.5">Total</th>
+                    <th className="text-right font-semibold px-4 py-2.5">Ações</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/10">
+                <tbody className="divide-y divide-slate-200">
                   {filteredOrders.map((order) => {
                     const isPaid = isOrderPaidInFinance(order, sales);
                     const nextStage = getNextStage(order.status);
                     const nextShort = NEXT_STAGE_SHORT_LABEL[order.status];
                     const needsPaymentFirst =
                       nextStage !== null &&
-                      ['montagem', 'pronto', 'entregue'].includes(nextStage) &&
+                      FINANCE_REQUIRED_STAGES.includes(nextStage) &&
                       !isPaid;
                     return (
-                      <tr key={order.id} className="hover:bg-white/[0.04]">
-                        <td className="px-4 py-3 font-mono text-xs font-bold text-[#FFD000] tabular-nums">
+                      <tr key={order.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3 font-mono text-xs font-bold text-amber-700 tabular-nums">
                           {order.orderNumber}
                         </td>
                         <td className="px-4 py-3">
-                          <p className="font-medium text-white">{order.customerName}</p>
-                          <p className="text-xs font-mono text-slate-400 tabular-nums">
+                          <p className="font-semibold text-slate-900">{order.customerName}</p>
+                          <p className="text-xs font-mono text-slate-500 tabular-nums">
                             Entrega {formatDateBR(order.dueDate)}
                           </p>
                         </td>
                         <td className="px-4 py-3 max-w-xs">
-                          <p className="text-slate-200 truncate">{order.frameDescription}</p>
-                          <p className="text-xs text-slate-400 truncate">{order.lensDescription}</p>
+                          <p className="text-slate-800 truncate">{order.frameDescription}</p>
+                          <p className="text-xs text-slate-500 truncate">{order.lensDescription}</p>
                         </td>
                         <td className="px-4 py-3 text-xs">
                           {isPaid ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               Registrado
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
+                            <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
                               <Banknote className="w-3.5 h-3.5" />
                               Pendente
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-xs font-medium text-slate-200">
+                        <td className="px-4 py-3 text-xs font-medium text-slate-700">
                           {OS_STATUS_LABELS[order.status]}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-white tabular-nums">
+                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
                           {formatBRL(order.totalAmount)}
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-2">
-                            {nextStage && (
+                            {order.status === 'pronto' && isValidWhatsAppPhone(order.customerPhone) && (
+                              <a
+                                href={buildWhatsAppHref(
+                                  order.customerPhone,
+                                  `Olá, ${order.customerName.split(' ')[0]}! Seus óculos da ${order.orderNumber} estão prontos para retirada na ${shop.name}!`
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => markWhatsappNotified(order)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>Avisar</span>
+                              </a>
+                            )}
+                            {nextStage && order.status !== 'cancelado' && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -716,19 +1096,23 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                 }
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded cursor-pointer whitespace-nowrap ${
                                   needsPaymentFirst
-                                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
-                                    : 'text-[#090B0E] tech-btn-gold'
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                                    : 'tech-btn-gold'
                                 }`}
                               >
                                 <span>
-                                  {needsPaymentFirst ? 'Caixa' : `→ ${nextShort}`}
+                                  {needsPaymentFirst
+                                    ? 'Caixa'
+                                    : order.status === 'orcamento'
+                                    ? 'Converter em OS'
+                                    : `→ ${nextShort}`}
                                 </span>
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => openEditModal(order)}
-                              className="text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+                              className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                             >
                               Editar
                             </button>
@@ -736,7 +1120,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                               type="button"
                               onClick={() => setPrintOrder(order)}
                               title="Imprimir Ficha"
-                              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                              className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
                             >
                               <Printer className="w-3.5 h-3.5" />
                             </button>
@@ -745,7 +1129,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                                 type="button"
                                 onClick={() => setDeleteConfirmOrder(order)}
                                 title="Excluir OS (Gerente)"
-                                className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -764,33 +1148,46 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
       {/* Modal Editar OS */}
       {editingOrder && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto no-print">
-          <div className="tech-surface tech-reticle border border-white/15 rounded-xl max-w-xl w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto no-print">
+          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-xl w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-lg font-bold text-[#090B0E]">
                 Editar {editingOrder.orderNumber} — {editingOrder.customerName}
               </h3>
               <button
                 type="button"
                 onClick={() => setEditingOrder(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {editingOrder.frameDamageChecklist && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                <strong>Estado da armação própria:</strong> {editingOrder.frameDamageChecklist}
+              </div>
+            )}
+
+            {editingOrder.lensometrySummary && (
+              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                <strong>Conferência Óptica ({editingOrder.lensometryCheckedBy || 'Bancada'}):</strong>{' '}
+                {editingOrder.lensometrySummary}
+              </div>
+            )}
+
             {/* Banner de status financeiro obrigatório antes da montagem */}
             {isOrderPaidInFinance(editingOrder, sales) ? (
-              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2 text-xs text-emerald-300">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
                 <span>Pagamento / crediário registrado no Financeiro. Liberação para Em Montagem permitida.</span>
               </div>
             ) : (
-              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-400/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800">
                 <div className="flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 shrink-0 text-amber-300" />
+                  <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600" />
                   <span>
-                    Pagamento pendente no Caixa. Pela trava POP-001, a O.S. não avança para Em Montagem sem registro financeiro.
+                    Pagamento pendente no Caixa. Pela trava financeira, a O.S. não avança para Em Montagem sem registro no Caixa.
                   </span>
                 </div>
                 <button
@@ -800,7 +1197,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     setEditingOrder(null);
                     onSendOrderToPOS(target);
                   }}
-                  className="px-2.5 py-1 text-xs font-semibold text-[#090B0E] tech-btn-gold rounded cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-semibold tech-btn-gold rounded cursor-pointer"
                 >
                   Ir para o Caixa
                 </button>
@@ -810,7 +1207,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
             <form onSubmit={handleSaveEdit} className="space-y-3">
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Armação
                   </label>
                   <input
@@ -818,11 +1215,11 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     maxLength={120}
                     value={oFrameDesc}
                     onChange={(e) => setOFrameDesc(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Lente oftálmica
                   </label>
                   <input
@@ -830,44 +1227,46 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     maxLength={160}
                     value={oLensDesc}
                     onChange={(e) => setOLensDesc(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Tratamentos
                   </label>
                   <input
                     maxLength={120}
                     value={oTreatments}
                     onChange={(e) => setOTreatments(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Etapa
                   </label>
                   <select
                     value={oStatus}
                     onChange={(e) => setOStatus(e.target.value as ServiceOrderStatus)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    disabled={editingOrder.status === 'cancelado'}
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   >
                     {OS_STATUS_ORDER.map((st) => (
                       <option key={st} value={st}>
                         {OS_STATUS_LABELS[st]}
                       </option>
                     ))}
+                    <option value="garantia">{OS_STATUS_LABELS.garantia}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Vendedor
                   </label>
                   <select
                     value={oSellerId}
                     onChange={(e) => setOSellerId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   >
                     <option value="">Balcão</option>
                     {sellers.map((s) => (
@@ -878,18 +1277,40 @@ export const ServiceOrdersView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Previsão entrega
                   </label>
                   <input
                     type="date"
                     value={oDueDate}
                     onChange={(e) => setODueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Laboratório / Montagem
+                  </label>
+                  <input
+                    maxLength={80}
+                    value={oLabName}
+                    onChange={(e) => setOLabName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Pedido no Lab
+                  </label>
+                  <input
+                    maxLength={40}
+                    value={oLabCode}
+                    onChange={(e) => setOLabCode(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Total (R$)
                   </label>
                   <input
@@ -898,12 +1319,12 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     min="0"
                     value={oTotal}
                     onChange={(e) => setOTotal(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Sinal (R$)
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Entrada (R$)
                   </label>
                   <input
                     type="number"
@@ -911,11 +1332,11 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     min="0"
                     value={oDeposit}
                     onChange={(e) => setODeposit(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Observações
                   </label>
                   <textarea
@@ -923,7 +1344,137 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     maxLength={400}
                     value={oNotes}
                     onChange={(e) => setONotes(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              {parseStageHistory(editingOrder.stageHistory).length > 0 && (
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    Linha do Tempo / Auditoria de Etapas
+                  </p>
+                  <div className="space-y-1 max-h-28 overflow-y-auto text-[11px] text-slate-600">
+                    {parseStageHistory(editingOrder.stageHistory).map((entry, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2">
+                        <span>
+                          <strong className="text-slate-800">
+                            {OS_STATUS_LABELS[entry.stage as ServiceOrderStatus] || entry.stage}
+                          </strong>
+                          {entry.by ? ` · ${entry.by}` : ''}
+                          {entry.note ? ` (${entry.note})` : ''}
+                        </span>
+                        <span className="font-mono text-slate-500 shrink-0">{entry.at}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <div>
+                  {editingOrder.status !== 'entregue' && editingOrder.status !== 'cancelado' && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleCancelOrder(editingOrder)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 cursor-pointer"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>Cancelar O.S.</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingOrder(null)}
+                    className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
+                  >
+                    Fechar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || editingOrder.status === 'cancelado'}
+                    className="px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
+                  >
+                    {saving ? 'Salvando...' : 'Salvar Alterações'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Obrigatório de Conferência Óptica (Lensômetro) */}
+      {lensometryOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto no-print">
+          <div className="tech-surface tech-reticle border border-amber-300 rounded-xl max-w-lg w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-amber-700" />
+                <h3 className="font-display text-lg font-bold text-[#090B0E]">
+                  Conferência Técnica (Lensômetro) — {lensometryOrder.orderNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLensometryOrder(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600">
+              Antes de liberar os óculos de <strong>{lensometryOrder.customerName}</strong> para retirada, confirme todos os itens abaixo no lensômetro:
+            </p>
+
+            <form onSubmit={handleConfirmLensometry} className="space-y-3">
+              <div className="space-y-2 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                {[
+                  { checked: chkGrau, set: setChkGrau, label: 'Grau Esférico e Cilíndrico conferidos no lensômetro (OD/OE)' },
+                  { checked: chkEixo, set: setChkEixo, label: 'Eixo do astigmatismo dentro da tolerância óptica' },
+                  { checked: chkDnpAltura, set: setChkDnpAltura, label: 'DNP e Altura de montagem conferidos na peça' },
+                  { checked: chkAlinhamento, set: setChkAlinhamento, label: 'Alinhamento de hastes, ponte e plaquetas verificado' },
+                  { checked: chkSemRiscos, set: setChkSemRiscos, label: 'Lentes e armação limpas, sem riscos ou tensões de borda' },
+                ].map((item, idx) => (
+                  <label key={idx} className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      onChange={(e) => item.set(e.target.checked)}
+                      className="mt-0.5 accent-[#090B0E]"
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Conferente responsável *
+                  </label>
+                  <input
+                    required
+                    maxLength={80}
+                    value={chkBy}
+                    onChange={(e) => setChkBy(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Observação técnica
+                  </label>
+                  <input
+                    maxLength={140}
+                    value={chkNotes}
+                    onChange={(e) => setChkNotes(e.target.value)}
+                    placeholder="Opcional..."
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 </div>
               </div>
@@ -931,17 +1482,17 @@ export const ServiceOrdersView: React.FC<Props> = ({
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEditingOrder(null)}
-                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
+                  onClick={() => setLensometryOrder(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
                 >
-                  {saving ? 'Salvando...' : 'Salvar Alterações'}
+                  {saving ? 'Aprovando...' : 'Aprovar e Marcar Pronto'}
                 </button>
               </div>
             </form>
@@ -951,33 +1502,33 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
       {/* Modal Confirmar Exclusão (somente Gerente) */}
       {deleteConfirmOrder && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className="tech-surface tech-reticle border border-rose-500/35 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+          <div className="tech-surface tech-reticle border border-rose-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-rose-300">
+              <div className="flex items-center gap-2.5 text-rose-700">
                 <ShieldAlert className="w-5 h-5 shrink-0" />
-                <h3 className="font-display text-base font-bold text-white">
+                <h3 className="font-display text-base font-bold text-[#090B0E]">
                   Excluir {deleteConfirmOrder.orderNumber}?
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setDeleteConfirmOrder(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-sm text-slate-300">
+            <p className="text-sm text-slate-600">
               Esta ação remove definitivamente a Ordem de Serviço de{' '}
-              <span className="font-semibold text-white">{deleteConfirmOrder.customerName}</span>.
+              <span className="font-semibold text-slate-900">{deleteConfirmOrder.customerName}</span>.
               Apenas o perfil Gerente possui autorização.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setDeleteConfirmOrder(null)}
-                className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer"
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
               >
                 Cancelar
               </button>
@@ -985,7 +1536,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
                 type="button"
                 disabled={deletingOrder}
                 onClick={handleConfirmDeleteOrder}
-                className="px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg disabled:opacity-60 cursor-pointer"
+                className="px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-60 cursor-pointer"
               >
                 {deletingOrder ? 'Excluindo...' : 'Confirmar Exclusão'}
               </button>
@@ -996,16 +1547,16 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
       {/* Modal Espelho / Ficha Limpa de Montagem para Bancada */}
       {printOrder && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto print-sheet-overlay">
-          <div className="tech-surface tech-reticle border border-white/15 rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-6 ideal-pop print-sheet-card">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto print-sheet-overlay">
+          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-6 ideal-pop print-sheet-card">
             <div className="flex items-center justify-between no-print">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-lg font-bold text-[#090B0E]">
                 Ficha de Montagem e Cupom da Bancada
               </h3>
               <button
                 type="button"
                 onClick={() => setPrintOrder(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1016,17 +1567,17 @@ export const ServiceOrdersView: React.FC<Props> = ({
               <div className="flex flex-wrap justify-between items-start gap-3 border-b-2 border-slate-300 pb-3">
                 <div className="flex items-center gap-3">
                   {!logoError ? (
-                    <div className="h-9 w-28 rounded bg-[#FFD000] px-1.5 py-0.5 border border-amber-500/40 shrink-0 flex items-center justify-center overflow-hidden">
+                    <div className="w-11 h-11 rounded-lg bg-[#FFD000] border border-[#EAB308]/70 shrink-0 flex items-center justify-center overflow-hidden">
                       <img
                         src={BRAND_LOGO_URL}
                         alt={shop.name}
                         referrerPolicy="no-referrer"
                         onError={() => setLogoError(true)}
-                        className="w-full h-full object-contain"
+                        className="w-full h-full object-cover"
                       />
                     </div>
                   ) : (
-                    <IdealBrandMark shopName={shop.name} compact className="w-28 shrink-0" />
+                    <IdealBrandMark shopName={shop.name} compact variant="navy" className="w-28 shrink-0" />
                   )}
                   <div>
                     <p className="font-display font-bold text-base text-slate-900">{shop.name}</p>
@@ -1040,14 +1591,21 @@ export const ServiceOrdersView: React.FC<Props> = ({
                     </p>
                   </div>
                 </div>
-                <div className="text-right font-mono shrink-0">
-                  <p className="text-base font-bold text-slate-900">{printOrder.orderNumber}</p>
-                  <p className="text-xs text-slate-700">
-                    Entrega: {formatDateBR(printOrder.dueDate)}
-                  </p>
-                  <p className="text-[11px] font-semibold text-slate-700">
-                    Etapa: {OS_STATUS_LABELS[printOrder.status]}
-                  </p>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="text-right font-mono">
+                    <p className="text-base font-bold text-slate-900">{printOrder.orderNumber}</p>
+                    <p className="text-xs text-slate-700">
+                      Entrega: {formatDateBR(printOrder.dueDate)}
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-700">
+                      Etapa: {OS_STATUS_LABELS[printOrder.status]}
+                    </p>
+                    <OsBarcodeSvg code={printOrder.orderNumber} />
+                  </div>
+                  <QrCodeSvg
+                    value={`IDEAL:${printOrder.orderNumber}|CLI:${printOrder.customerName}`}
+                    size={64}
+                  />
                 </div>
               </div>
 
@@ -1171,10 +1729,23 @@ export const ServiceOrdersView: React.FC<Props> = ({
 
                 <div className="bg-slate-50 border border-slate-200 rounded p-2.5 space-y-1 text-[11px]">
                   <p className="font-bold text-slate-800 uppercase">Checklist da Bancada</p>
-                  <p>[ ] Conferência de grau OD / OE no lensômetro</p>
-                  <p>[ ] Marcação de DNP e Altura óptica</p>
-                  <p>[ ] Corte, bisotagem e montagem na armação</p>
-                  <p>[ ] Ajuste final, plaquetas e limpeza</p>
+                  {printOrder.frameDamageChecklist && (
+                    <p className="text-amber-900 font-medium">
+                      Armação cliente: {printOrder.frameDamageChecklist}
+                    </p>
+                  )}
+                  {printOrder.lensometryChecked ? (
+                    <p className="text-emerald-800 font-semibold">
+                      [OK] {printOrder.lensometrySummary} ({printOrder.lensometryCheckedBy})
+                    </p>
+                  ) : (
+                    <>
+                      <p>[ ] Conferência de grau OD / OE no lensômetro</p>
+                      <p>[ ] Marcação de DNP e Altura óptica</p>
+                      <p>[ ] Corte, bisotagem e montagem na armação</p>
+                      <p>[ ] Ajuste final, plaquetas e limpeza</p>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1182,7 +1753,7 @@ export const ServiceOrdersView: React.FC<Props> = ({
               <div className="border-t-2 border-slate-300 pt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums">
                 <div className="flex flex-wrap gap-3">
                   <span>Total: {formatBRL(printOrder.totalAmount)}</span>
-                  <span>Sinal/Pago: {formatBRL(printOrder.depositAmount)}</span>
+                  <span>Entrada/Pago: {formatBRL(printOrder.depositAmount)}</span>
                   <span className="font-bold">
                     Saldo: {formatBRL(Math.max(0, printOrder.totalAmount - printOrder.depositAmount))}
                   </span>
@@ -1205,14 +1776,14 @@ export const ServiceOrdersView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setPrintOrder(null)}
-                className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer"
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
               >
                 Fechar
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
                 <span>Imprimir Ficha da Bancada</span>

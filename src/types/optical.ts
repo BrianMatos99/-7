@@ -14,8 +14,10 @@ export type ServiceOrderStatus =
   | 'laboratorio'
   | 'lente_chegou'
   | 'montagem'
+  | 'conferencia'
   | 'pronto'
   | 'entregue'
+  | 'garantia'
   | 'cancelado';
 
 export type ProductCategory =
@@ -26,7 +28,19 @@ export type ProductCategory =
   | 'acessorio'
   | 'servico';
 
-export type PaymentMethod = 'pix' | 'dinheiro' | 'debito' | 'credito' | 'crediario' | 'convenio';
+export type FrameMaterial = 'acetato' | 'metal' | 'titanio' | 'tr90' | 'misto' | '';
+export type LensOriginType = 'pronta' | 'surfacada' | '';
+
+export type PaymentMethod =
+  | 'pix'
+  | 'dinheiro'
+  | 'debito'
+  | 'credito'
+  | 'crediario'
+  | 'convenio'
+  | 'link_pagamento'
+  | 'transferencia'
+  | 'boleto';
 
 export type FiscalStatus = 'nao_solicitada' | 'pendente' | 'emitida';
 
@@ -39,6 +53,20 @@ export type InstallmentStatus = 'aberto' | 'pago' | 'atrasado';
 export type BillingTriggerMode = 'relative_due' | 'day_of_month' | 'specific_date';
 
 export type BillingTargetScope = 'all_open' | 'overdue_only' | 'upcoming_only';
+
+export type CashRegisterStatus = 'aberto' | 'fechado';
+
+export type PayableCategory = 'armacao' | 'laboratorio' | 'despesa_fixa' | 'outro';
+
+export type PayableStatus = 'aberto' | 'pago';
+
+export type AuditActionType =
+  | 'alteracao_preco'
+  | 'desconto_acima_limite'
+  | 'cancelamento_os'
+  | 'exclusao_os'
+  | 'estorno_venda'
+  | 'ajuste_estoque';
 
 export interface BillingRule {
   id: string;
@@ -108,6 +136,8 @@ export interface Customer {
   address?: string;
   convenio?: string;
   storeId: string;
+  allergies?: string;
+  preferences?: string;
   notes?: string;
   lastExamDate?: string;
   createdAt?: Timestamp;
@@ -160,20 +190,32 @@ export interface Prescription {
   odEixo?: string;
   odAdd?: string;
   odDnp?: string;
+  odDnpPerto?: string;
   odAltura?: string;
   oeEsf: string;
   oeCil: string;
   oeEixo?: string;
   oeAdd?: string;
   oeDnp?: string;
+  oeDnpPerto?: string;
   oeAltura?: string;
   dpTotal?: string;
   prisma?: string;
+  prismaBase?: string;
   medidaAro?: string;
   queixa?: string;
+  fileName?: string;
+  fileUrl?: string;
   notes?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface StageLogEntry {
+  stage: string;
+  at: string;
+  by: string;
+  note?: string;
 }
 
 export interface ServiceOrder {
@@ -186,11 +228,15 @@ export interface ServiceOrder {
   customerPhone?: string;
   prescriptionId?: string;
   prescriptionSummary?: string;
+  isSolarNoRx?: boolean;
+  isCustomerFrame?: boolean;
+  frameDamageChecklist?: string;
   sellerId?: string;
   sellerName?: string;
   assemblerName?: string;
   frameDescription: string;
   frameProductId?: string;
+  frameReserved?: boolean;
   lensDescription: string;
   treatments?: string;
   assemblyType: AssemblyType;
@@ -198,8 +244,16 @@ export interface ServiceOrder {
   labOrderCode?: string;
   dueDate?: string;
   status: ServiceOrderStatus;
+  stageHistory?: string;
+  lensometryChecked?: boolean;
+  lensometrySummary?: string;
+  lensometryCheckedBy?: string;
   totalAmount: number;
+  discountAmount?: number;
+  discountPercent?: number;
   depositAmount: number;
+  paymentMethod?: PaymentMethod;
+  installmentsCount?: number;
   paymentRecorded?: boolean;
   paidSaleId?: string;
   stockDeducted?: boolean;
@@ -217,11 +271,17 @@ export interface Product {
   barcode: string;
   name: string;
   brand?: string;
+  modelRef?: string;
+  color?: string;
+  frameSize?: string;
+  frameMaterial?: FrameMaterial;
+  lensOriginType?: LensOriginType;
   category: ProductCategory;
   storeId: string;
   costPrice: number;
   salePrice: number;
   stockQty: number;
+  reservedQty?: number;
   minStock: number;
   supplier?: string;
   imageKey?: string;
@@ -375,6 +435,56 @@ export interface PostSaleFollowup {
   updatedAt?: Timestamp;
 }
 
+export interface CashRegisterSession {
+  id: string;
+  ownerId: string;
+  storeId: string;
+  operatorId?: string;
+  operatorName: string;
+  openedAtISO: string;
+  closedAtISO?: string;
+  openingBalance: number;
+  cashSalesTotal: number;
+  pixCardTotal: number;
+  countedBalance?: number;
+  differenceAmount?: number;
+  status: CashRegisterStatus;
+  notes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PayableBill {
+  id: string;
+  ownerId: string;
+  storeId: string;
+  description: string;
+  supplierName: string;
+  category: PayableCategory;
+  dueDate: string;
+  amount: number;
+  status: PayableStatus;
+  paidDate?: string;
+  notes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  ownerId: string;
+  storeId: string;
+  action: AuditActionType;
+  actorName: string;
+  actorRole: string;
+  targetType: string;
+  targetLabel: string;
+  details: string;
+  createdAtISO: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 export const FIELD_LIMITS = {
   shopName: 80,
   customerName: 100,
@@ -394,6 +504,14 @@ export const FIELD_LIMITS = {
   docFileUrl: 300,
   docNotes: 400,
 } as const;
+
+export const ROLE_DISCOUNT_LIMITS: Record<StaffRole, number> = {
+  gerente: 50,
+  vendedor: 10,
+  caixa: 5,
+  optometrista: 10,
+  montador: 5,
+};
 
 export const CUSTOMER_DOC_TYPE_LABELS: Record<CustomerDocumentType, string> = {
   receita_medica: 'Receita Médica / Exame',
@@ -431,18 +549,21 @@ export const OS_STATUS_ORDER: ServiceOrderStatus[] = [
   'orcamento',
   'aprovado',
   'montagem',
+  'conferencia',
   'pronto',
   'entregue',
 ];
 
 export const OS_STATUS_LABELS: Record<ServiceOrderStatus, string> = {
   orcamento: 'Orçamento',
-  aprovado: 'Aprovado',
-  laboratorio: 'Pedido ao Lab (legado)',
-  lente_chegou: 'Lente Chegou (legado)',
+  aprovado: 'Aguardando Lab',
+  laboratorio: 'Enviada ao Lab',
+  lente_chegou: 'Lente Recebida',
   montagem: 'Em Montagem',
+  conferencia: 'Conferência Técnica',
   pronto: 'Pronto p/ Retirada',
   entregue: 'Entregue',
+  garantia: 'Garantia / Refação',
   cancelado: 'Cancelado',
 };
 
@@ -451,8 +572,32 @@ export const CATEGORY_LABELS: Record<ProductCategory, string> = {
   solar: 'Óculos Solares',
   lente_oftalmica: 'Lentes Oftálmicas',
   lente_contato: 'Lentes de Contato',
-  acessorio: 'Acessórios',
+  acessorio: 'Acessórios & Soluções',
   servico: 'Serviços e Consertos',
+};
+
+export const FRAME_MATERIAL_LABELS: Record<Exclude<FrameMaterial, ''>, string> = {
+  acetato: 'Acetato',
+  metal: 'Metal',
+  titanio: 'Titânio',
+  tr90: 'TR-90',
+  misto: 'Misto',
+};
+
+export const PAYABLE_CATEGORY_LABELS: Record<PayableCategory, string> = {
+  armacao: 'Fornecedor de Armações',
+  laboratorio: 'Laboratório Óptico',
+  despesa_fixa: 'Despesa Fixa (Aluguel / Equipe)',
+  outro: 'Outras Despesas',
+};
+
+export const AUDIT_ACTION_LABELS: Record<AuditActionType, string> = {
+  alteracao_preco: 'Alteração de Preço',
+  desconto_acima_limite: 'Desconto Acima do Limite',
+  cancelamento_os: 'Cancelamento de O.S.',
+  exclusao_os: 'Exclusão de O.S.',
+  estorno_venda: 'Estorno / Garantia',
+  ajuste_estoque: 'Ajuste Manual de Estoque',
 };
 
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
@@ -462,6 +607,9 @@ export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   credito: 'Cartão Crédito',
   crediario: 'Crediário / Carnê',
   convenio: 'Convênio',
+  link_pagamento: 'Link de Pagamento',
+  transferencia: 'Transferência / TED',
+  boleto: 'Boleto Bancário',
 };
 
 export const FISCAL_STATUS_LABELS: Record<FiscalStatus, string> = {
@@ -498,6 +646,11 @@ export function todayISO(): string {
   return `${y}-${m}-${day}`;
 }
 
+export function nowTimeBR(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export function addDaysISO(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -527,6 +680,30 @@ export function isValidWhatsAppPhone(phone?: string): boolean {
 export function isOrderPaidInFinance(order: ServiceOrder, sales: Sale[]): boolean {
   if (order.paymentRecorded) return true;
   return sales.some((s) => s.serviceOrderId === order.id && s.status !== 'cancelado');
+}
+
+export function getAvailableProductQty(product: Product): number {
+  if (product.category === 'servico') return 9999;
+  return Math.max(0, (product.stockQty || 0) - (product.reservedQty || 0));
+}
+
+export function parseStageHistory(raw?: string): StageLogEntry[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function appendStageHistory(
+  raw: string | undefined,
+  entry: StageLogEntry
+): string {
+  const list = [...parseStageHistory(raw), entry].slice(-8);
+  const json = JSON.stringify(list);
+  return json.slice(0, 1200);
 }
 
 export function sanitizePhoneForWhatsApp(phone?: string): string {

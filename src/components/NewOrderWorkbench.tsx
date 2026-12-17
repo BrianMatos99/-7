@@ -5,29 +5,30 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
-  Copy,
-  Eye,
-  Glasses,
   ScanLine,
   Search,
   ShoppingCart,
   UserPlus,
-  Wrench,
 } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import { OpticalRxDiagram } from './OpticalRxDiagram';
-import { RxEyeCard, RxEyeValues } from './RxStepperFields';
+import { RxCompactGrid, RxEyeValues } from './RxStepperFields';
+import { validateDiscountByRole, prescriptionSchema, serviceOrderBusinessSchema } from '../lib/validation';
 import {
   AssemblyType,
+  AuditActionType,
   Customer,
   LENS_TYPE_LABELS,
   LensType,
   OS_STATUS_LABELS,
+  PAYMENT_LABELS,
+  PaymentMethod,
   Prescription,
   PrescriptionOrigin,
   Product,
+  ROLE_DISCOUNT_LIMITS,
   ServiceOrder,
   ServiceOrderStatus,
   Shop,
@@ -35,18 +36,37 @@ import {
   StoreUnit,
   addDaysISO,
   addDaysToISO,
+  appendStageHistory,
   formatBRL,
   formatDateBR,
+  getAvailableProductQty,
   isValidWhatsAppPhone,
   makeSafeId,
+  nowTimeBR,
   todayISO,
 } from '../types/optical';
+
+const TREATMENT_OPTIONS = [
+  'Antirreflexo',
+  'Fotossensível',
+  'Filtro Azul',
+  'Alto Índice',
+] as const;
+
+const DAMAGE_CHECKLIST_OPTIONS = [
+  'Sem avarias aparentes',
+  'Riscos prévios na armação',
+  'Haste folgada / empenada',
+  'Plaquetas / charneira desgastadas',
+  'Acetato ressecado / microtrinca',
+] as const;
 
 interface Props {
   uid: string;
   shop: Shop;
   stores: StoreUnit[];
   staff: StaffMember[];
+  activeStaff?: StaffMember;
   customers: Customer[];
   prescriptions: Prescription[];
   products: Product[];
@@ -59,6 +79,13 @@ interface Props {
   onCreated: (order: ServiceOrder) => void;
   onSendCreatedToPOS?: (order: ServiceOrder) => void;
   onOpenPOS?: () => void;
+  onLogAudit?: (params: {
+    action: AuditActionType;
+    targetType: string;
+    targetLabel: string;
+    details: string;
+    storeId?: string;
+  }) => Promise<void> | void;
 }
 
 export const NewOrderWorkbench: React.FC<Props> = ({
@@ -66,6 +93,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   shop,
   stores,
   staff,
+  activeStaff,
   customers,
   prescriptions,
   products,
@@ -78,8 +106,10 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   onCreated,
   onSendCreatedToPOS,
   onOpenPOS,
+  onLogAudit,
 }) => {
   const { notify } = useToast();
+  const activeOperator = activeStaff || staff[0];
   const [lastCreatedOrder, setLastCreatedOrder] = useState<ServiceOrder | null>(null);
   const sendToPOSAfterSaveRef = useRef(false);
   const submitLockRef = useRef(false);
@@ -92,7 +122,7 @@ export const NewOrderWorkbench: React.FC<Props> = ({
     (p) => p.category === 'armacao_grau' || p.category === 'solar'
   );
 
-  // Cliente (existente ou rápido)
+  // Cliente
   const [customerMode, setCustomerMode] = useState<'existing' | 'quick'>(
     initialCustomer || customers.length > 0 ? 'existing' : 'quick'
   );
@@ -105,8 +135,9 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   const [qBirth, setQBirth] = useState('');
   const [qConvenio, setQConvenio] = useState('');
 
-  // Receita Ótica (OD/OE)
+  // Receita Ótica (OD/OE) — obrigatória exceto Óculos Solar sem Grau (Regra Crítica #1)
   const [includePrescription, setIncludePrescription] = useState(true);
+  const [isSolarNoRx, setIsSolarNoRx] = useState(false);
   const [selectedRxId, setSelectedRxId] = useState(initialPrescription?.id || 'new');
   const [origin, setOrigin] = useState<PrescriptionOrigin>(
     initialPrescription?.origin || 'otica_optometrista'
@@ -141,21 +172,31 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   // Armação, Lente, Montagem e Valores
   const [storeId, setStoreId] = useState(defaultStoreId);
   const [sellerId, setSellerId] = useState(sellers[0]?.id || '');
+  const [isCustomerFrame, setIsCustomerFrame] = useState(false);
+  const [selectedDamageFlags, setSelectedDamageFlags] = useState<string[]>([]);
+  const [damageNotes, setDamageNotes] = useState('');
   const [frameProductId, setFrameProductId] = useState('');
   const [frameBarcodeInput, setFrameBarcodeInput] = useState('');
   const [frameDescription, setFrameDescription] = useState('');
   const [lensDescription, setLensDescription] = useState('');
-  const [treatments, setTreatments] = useState('Antirreflexo');
+  const [selectedTreatments, setSelectedTreatments] = useState<string[]>(['Antirreflexo']);
+  const [extraTreatment, setExtraTreatment] = useState('');
   const [assemblyType, setAssemblyType] = useState<AssemblyType>('montagem_propria');
   const [labName, setLabName] = useState('Oficina Própria');
   const [labOrderCode, setLabOrderCode] = useState('');
   const [dueDate, setDueDate] = useState(addDaysISO(4));
   const [status, setStatus] = useState<ServiceOrderStatus>('orcamento');
   const [totalAmount, setTotalAmount] = useState('0');
+  const [discountAmount, setDiscountAmount] = useState('0');
+  const [managerOverride, setManagerOverride] = useState(false);
   const [depositAmount, setDepositAmount] = useState('0');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
+  const [installmentsCount, setInstallmentsCount] = useState(1);
   const [orderNotes, setOrderNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Opções secundárias recolhidas para manter a tela limpa
   const [showAdvancedRx, setShowAdvancedRx] = useState(false);
   const [showLabDetails, setShowLabDetails] = useState(false);
   const [showOrderExtras, setShowOrderExtras] = useState(false);
@@ -189,9 +230,41 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   const selectedSeller = staff.find((s) => s.id === sellerId);
   const selectedFrameProduct = products.find((p) => p.id === frameProductId);
   const totalNum = Math.max(0, Number(totalAmount) || 0);
+  const discountNum = Math.max(0, Number(discountAmount) || 0);
+  const netTotalNum = Math.max(0, totalNum - discountNum);
   const depositNum = Math.max(0, Number(depositAmount) || 0);
-  const balanceNum = Math.max(0, totalNum - depositNum);
+  const balanceNum = Math.max(0, netTotalNum - depositNum);
   const computedExpiryISO = addDaysToISO(examDate, 365);
+
+  const operatorRole = activeOperator?.role || selectedSeller?.role || 'vendedor';
+  const discountCheck = validateDiscountByRole({
+    subtotal: totalNum,
+    discountAmount: discountNum,
+    role: operatorRole,
+    managerAuthorized: managerOverride,
+  });
+
+  const combinedTreatments = [...selectedTreatments, extraTreatment.trim()]
+    .filter(Boolean)
+    .join(', ')
+    .slice(0, 120);
+
+  const combinedDamageChecklist = [...selectedDamageFlags, damageNotes.trim()]
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 300);
+
+  const toggleTreatment = (label: string) => {
+    setSelectedTreatments((prev) =>
+      prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label]
+    );
+  };
+
+  const toggleDamageFlag = (flag: string) => {
+    setSelectedDamageFlags((prev) =>
+      prev.includes(flag) ? prev.filter((item) => item !== flag) : [...prev, flag]
+    );
+  };
 
   const applyExistingRx = (rxId: string) => {
     setSelectedRxId(rxId);
@@ -231,6 +304,9 @@ export const NewOrderWorkbench: React.FC<Props> = ({
 
   const handleSelectFrame = (pid: string) => {
     setFrameProductId(pid);
+    if (pid) {
+      setIsCustomerFrame(false);
+    }
     const prod = products.find((p) => p.id === pid);
     if (prod) {
       setFrameDescription(`${prod.name}${prod.brand ? ` (${prod.brand})` : ''}`);
@@ -249,13 +325,20 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         p.sku.trim().toLowerCase() === code
     );
     if (!match) {
-      notify(`Nenhuma armação/produto encontrado para o código "${frameBarcodeInput.trim()}".`, 'error');
+      notify(
+        `Nenhuma armação/produto encontrado para "${frameBarcodeInput.trim()}".`,
+        'error'
+      );
       return;
     }
-    if (match.category !== 'servico' && match.stockQty <= 0) {
-      notify(`Atenção: "${match.name}" está com estoque zerado.`, 'error');
+    const available = getAvailableProductQty(match);
+    if (match.category !== 'servico' && available <= 0) {
+      notify(
+        `Atenção: "${match.name}" está sem saldo disponível (${match.reservedQty || 0} reservada(s)).`,
+        'error'
+      );
     } else {
-      notify(`Armação selecionada: ${match.name} (${match.sku})`);
+      notify(`Armação selecionada: ${match.name} (${match.sku}) · Disp.: ${available}`);
     }
     handleSelectFrame(match.id);
     setFrameBarcodeInput('');
@@ -298,7 +381,9 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         return;
       }
       if (!qBirth.trim()) {
-        setError('A data de nascimento do cliente é obrigatória (para alertas de aniversário).');
+        setError(
+          'A data de nascimento do cliente é obrigatória (para alertas de aniversário).'
+        );
         return;
       }
       resolvedCustomerId = makeSafeId('cust');
@@ -321,13 +406,64 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       resolvedCustomerPhone = found.phone;
     }
 
-    if (!frameDescription.trim() || !lensDescription.trim()) {
-      setError('Informe a armação e a lente oftálmica para gerar a OS.');
+    let hasValidRx = false;
+    if (!isSolarNoRx) {
+      if (selectedRxId !== 'new') {
+        hasValidRx = Boolean(prescriptions.find((p) => p.id === selectedRxId));
+      } else {
+        const parsedRx = prescriptionSchema.safeParse({
+          examDate,
+          odEsf,
+          odCil,
+          odEixo,
+          oeEsf,
+          oeCil,
+          oeEixo,
+        });
+        if (!parsedRx.success) {
+          setIncludePrescription(true);
+          setError(parsedRx.error.issues[0]?.message || 'Verifique os campos da receita.');
+          return;
+        }
+        hasValidRx = true;
+      }
+    }
+
+    const businessCheck = serviceOrderBusinessSchema.safeParse({
+      frameDescription: frameDescription.trim(),
+      lensDescription: lensDescription.trim(),
+      totalAmount: netTotalNum,
+      depositAmount: depositNum,
+      isSolarNoRx,
+      hasValidPrescription: hasValidRx,
+      isCustomerFrame,
+      frameDamageChecklist: combinedDamageChecklist,
+    });
+
+    if (!businessCheck.success) {
+      setError(businessCheck.error.issues[0]?.message || 'Revise os campos obrigatórios da O.S.');
       return;
     }
 
-    if (depositNum > totalNum && totalNum > 0) {
-      setError('O sinal / entrada não pode ser maior que o valor total da OS.');
+    if (discountNum > totalNum) {
+      setError('O desconto não pode ser maior que o valor total da O.S.');
+      return;
+    }
+
+    if (!discountCheck.ok) {
+      setError(discountCheck.reason || 'Desconto acima do limite permitido para este perfil.');
+      return;
+    }
+
+    if (
+      !isCustomerFrame &&
+      selectedFrameProduct &&
+      selectedFrameProduct.category !== 'servico' &&
+      getAvailableProductQty(selectedFrameProduct) <= 0
+    ) {
+      setError(
+        `A armação "${selectedFrameProduct.name}" não possui saldo disponível para reserva (Disponível: ${getAvailableProductQty(selectedFrameProduct)} un.).`
+      );
       return;
     }
 
@@ -346,18 +482,21 @@ export const NewOrderWorkbench: React.FC<Props> = ({
           email: '',
           convenio: qConvenio.trim().slice(0, 60),
           storeId,
+          allergies: '',
+          preferences: '',
           notes: '',
-          lastExamDate: includePrescription ? examDate.slice(0, 12) : '',
+          lastExamDate: !isSolarNoRx ? examDate.slice(0, 12) : '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
 
       let resolvedRxId = selectedRxId === 'new' ? '' : selectedRxId;
-      let rxSummary = '';
+      let rxSummary = isSolarNoRx ? 'Óculos Solar sem Grau' : '';
 
-      if (includePrescription) {
-        rxSummary = `OD ${odEsf} ${odCil} ${odEixo} | OE ${oeEsf} ${oeCil} ${oeEixo}`.trim();
+      if (!isSolarNoRx && includePrescription) {
+        rxSummary =
+          `OD ${odEsf} ${odCil} ${odEixo} | OE ${oeEsf} ${oeCil} ${oeEixo}`.trim();
         if (selectedRxId === 'new' || customerMode === 'quick') {
           resolvedRxId = makeSafeId('rx');
           batch.set(doc(db, 'shops', shop.id, 'prescriptions', resolvedRxId), {
@@ -400,6 +539,19 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         }
       }
 
+      const resolvedStatus: ServiceOrderStatus = status === 'aprovado' ? 'aprovado' : 'orcamento';
+      const shouldReserveFrame =
+        !isCustomerFrame &&
+        Boolean(selectedFrameProduct) &&
+        selectedFrameProduct!.category !== 'servico';
+
+      if (shouldReserveFrame && selectedFrameProduct) {
+        batch.update(doc(db, 'shops', shop.id, 'products', selectedFrameProduct.id), {
+          reservedQty: (selectedFrameProduct.reservedQty || 0) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       const osId = makeSafeId('os');
       const orderNumber = `OS-${1001 + ordersCount + 1}`;
       const osPayload = {
@@ -411,20 +563,39 @@ export const NewOrderWorkbench: React.FC<Props> = ({
         customerPhone: resolvedCustomerPhone,
         prescriptionId: resolvedRxId,
         prescriptionSummary: rxSummary.slice(0, 200),
+        isSolarNoRx,
+        isCustomerFrame,
+        frameDamageChecklist: isCustomerFrame ? combinedDamageChecklist : '',
         sellerId: selectedSeller?.id || '',
         sellerName: (selectedSeller?.name || '').slice(0, 80),
         assemblerName: assemblyType === 'montagem_propria' ? 'Oficina Própria' : '',
         frameDescription: frameDescription.trim().slice(0, 120),
-        frameProductId,
+        frameProductId: isCustomerFrame ? '' : frameProductId,
+        frameReserved: shouldReserveFrame,
         lensDescription: lensDescription.trim().slice(0, 160),
-        treatments: treatments.trim().slice(0, 120),
+        treatments: combinedTreatments || 'Sem tratamento',
         assemblyType,
         labName: labName.trim().slice(0, 80),
         labOrderCode: labOrderCode.trim().slice(0, 40),
         dueDate: dueDate.slice(0, 12),
-        status: status === 'aprovado' ? 'aprovado' : 'orcamento',
-        totalAmount: totalNum,
+        status: resolvedStatus,
+        stageHistory: appendStageHistory(undefined, {
+          stage: resolvedStatus,
+          at: `${todayISO()} ${nowTimeBR()}`,
+          by: selectedSeller?.name || activeOperator?.name || 'Balcão',
+        }),
+        totalAmount: netTotalNum,
+        discountAmount: discountNum,
+        discountPercent: discountCheck.percent,
         depositAmount: depositNum,
+        paymentMethod,
+        installmentsCount:
+          paymentMethod === 'credito' ||
+          paymentMethod === 'crediario' ||
+          paymentMethod === 'link_pagamento' ||
+          paymentMethod === 'boleto'
+            ? installmentsCount
+            : 1,
         paymentRecorded: false,
         stockDeducted: false,
         commissionRecorded: false,
@@ -436,11 +607,26 @@ export const NewOrderWorkbench: React.FC<Props> = ({
 
       batch.set(doc(db, 'shops', shop.id, 'serviceOrders', osId), osPayload);
       await batch.commit();
+
+      if (managerOverride && discountCheck.percent > discountCheck.maxAllowedPercent) {
+        await onLogAudit?.({
+          action: 'desconto_acima_limite',
+          targetType: 'serviceOrder',
+          targetLabel: orderNumber,
+          details: `Desconto de ${discountCheck.percent.toFixed(1)}% (${formatBRL(discountNum)}) liberado acima do teto de ${discountCheck.maxAllowedPercent}% (${operatorRole}) para ${resolvedCustomerName}.`,
+          storeId,
+        });
+      }
+
       const createdOrder: ServiceOrder = {
         id: osId,
         ...(osPayload as unknown as Omit<ServiceOrder, 'id'>),
       };
-      notify(`${orderNumber} gravada para ${resolvedCustomerName}!`);
+      notify(
+        shouldReserveFrame
+          ? `${orderNumber} gravada com reserva automática da armação!`
+          : `${orderNumber} gravada para ${resolvedCustomerName}!`
+      );
       if (sendToPOSAfterSaveRef.current && onSendCreatedToPOS) {
         sendToPOSAfterSaveRef.current = false;
         onSendCreatedToPOS(createdOrder);
@@ -450,11 +636,18 @@ export const NewOrderWorkbench: React.FC<Props> = ({
       if (isHomeView) {
         setLastCreatedOrder(createdOrder);
         setFrameProductId('');
+        setIsCustomerFrame(false);
+        setSelectedDamageFlags([]);
+        setDamageNotes('');
         setFrameDescription('');
         setLensDescription('');
         setLabOrderCode('');
         setTotalAmount('0');
+        setDiscountAmount('0');
+        setManagerOverride(false);
         setDepositAmount('0');
+        setPaymentMethod('pix');
+        setInstallmentsCount(1);
         setOrderNotes('');
         setStatus('orcamento');
       }
@@ -469,63 +662,54 @@ export const NewOrderWorkbench: React.FC<Props> = ({
   };
 
   const inputClass =
-    'w-full px-3 py-2.5 text-sm bg-[#0B0D11] text-white border border-white/15 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]';
-  const compactInputClass =
-    'w-full px-2 py-1.5 font-mono bg-[#0B0D11] text-white border border-white/15 placeholder:text-slate-500 rounded focus:outline-none focus:border-[#FFD000]';
+    'w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500';
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 ideal-pop">
-      {/* Barra superior da tela */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-3">
+    <form onSubmit={handleSubmit} className="max-w-5xl mx-auto space-y-5 ideal-pop">
+      {/* Cabeçalho minimalista */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
           {!isHomeView && (
             <button
               type="button"
               onClick={onCancel}
-              className="p-2 rounded-lg tech-surface border border-white/15 text-slate-300 hover:text-white hover:border-[#FFD000]/50 cursor-pointer ideal-pill-pop"
+              className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-[#090B0E] hover:border-amber-500 cursor-pointer"
               aria-label="Voltar para lista de OS"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <div>
-            <h1 className="font-display text-xl sm:text-2xl font-bold text-white">
-              {isHomeView
-                ? 'Novo Pedido (Ordem de Serviço)'
-                : 'Nova Ordem de Serviço'}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-400">
-              Siga os 4 passos simples: cliente, grau (se tiver), óculos e valor.
-            </p>
-          </div>
+          <h1 className="font-display text-lg sm:text-xl font-bold uppercase tracking-wide text-[#090B0E] truncate">
+            {isHomeView ? 'Vendas / Novo Orçamento & OS' : 'Nova Ordem de Serviço'}
+          </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
           {isHomeView && onOpenPOS && (
             <button
               type="button"
               onClick={onOpenPOS}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 tech-surface border border-white/15 rounded-lg hover:bg-white/[0.06] cursor-pointer whitespace-nowrap ideal-pill-pop"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:text-[#090B0E] border border-slate-200 rounded-lg hover:border-amber-500 cursor-pointer whitespace-nowrap"
             >
-              <ShoppingCart className="w-3.5 h-3.5 text-[#FFD000]" />
-              <span>Ir para o Caixa</span>
+              <ShoppingCart className="w-3.5 h-3.5 text-amber-700" />
+              <span>Abrir Caixa</span>
             </button>
           )}
         </div>
       </div>
 
       {lastCreatedOrder && (
-        <div className="tech-inset border border-emerald-500/40 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ideal-pop">
-          <p className="text-emerald-300 font-medium">
-            <strong className="font-mono text-white">{lastCreatedOrder.orderNumber}</strong> salva para{' '}
-            <strong className="text-white">{lastCreatedOrder.customerName}</strong> ({formatBRL(lastCreatedOrder.totalAmount)}).
+        <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ideal-pop">
+          <p className="text-emerald-800">
+            <strong className="font-mono text-emerald-950">{lastCreatedOrder.orderNumber}</strong> salva —{' '}
+            {lastCreatedOrder.customerName} ({formatBRL(lastCreatedOrder.totalAmount)})
           </p>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-3">
             {onSendCreatedToPOS && (
               <button
                 type="button"
                 onClick={() => onSendCreatedToPOS(lastCreatedOrder)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#FFD000] bg-[#FFD000]/15 border border-[#FFD000]/45 rounded-lg hover:bg-[#FFD000]/25 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline cursor-pointer whitespace-nowrap"
               >
                 <span>Receber no Caixa</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -534,93 +718,63 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.06] border border-white/15 rounded-lg hover:bg-white/[0.12] cursor-pointer whitespace-nowrap"
+              className="text-xs text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap"
             >
-              Acompanhar Pedidos
+              Ver pedidos
             </button>
           </div>
         </div>
       )}
 
       {error && (
-        <div role="alert" className="bg-rose-500/15 border border-rose-500/40 text-rose-300 text-sm rounded-lg px-4 py-3">
+        <div
+          role="alert"
+          className="bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-lg px-4 py-2.5"
+        >
           {error}
         </div>
       )}
 
-      {/* Barra simples de 4 passos */}
-      <nav
-        aria-label="Passos do pedido"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-2 tech-surface border border-white/10 rounded-xl p-2"
-      >
-        {[
-          { href: '#os-step-1', num: '1', title: 'Cliente', done: customerMode === 'existing' ? Boolean(customerId) : Boolean(qName.trim() && qPhone.trim()) },
-          { href: '#os-step-2', num: '2', title: 'Grau / Receita', done: !includePrescription || Boolean(odEsf || oeEsf) },
-          { href: '#os-step-3', num: '3', title: 'Armação e Lente', done: Boolean(frameDescription.trim() && lensDescription.trim()) },
-          { href: '#os-step-4', num: '4', title: 'Valor e Entrega', done: totalNum > 0 },
-        ].map((step) => (
-          <a
-            key={step.num}
-            href={step.href}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors border ${
-              step.done
-                ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-white font-semibold'
-                : 'bg-[#0B0D11] border-white/10 text-slate-400 hover:text-white'
-            }`}
-          >
-            <span className={`font-mono font-bold tabular-nums ${step.done ? 'text-[#FFD000]' : 'text-slate-500'}`}>
-              {step.num}.
-            </span>
-            <span className="truncate">{step.title}</span>
-          </a>
-        ))}
-      </nav>
-
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Coluna Esquerda (8 cols): Cliente + Receita OD/OE + Armação/Lentes */}
-        <div className="xl:col-span-8 space-y-6">
-          {/* Bloco 1: Cliente */}
-          <section id="os-step-1" className="tech-surface border border-white/10 rounded-xl p-5 space-y-4 scroll-mt-20">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-white">
-                1. Quem é o cliente?
-              </h2>
-              <div className="flex items-center gap-1 p-1 tech-inset border border-white/10 rounded-lg">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Coluna Esquerda: Cliente, Produto/Lente e Grau opcional */}
+        <div className="lg:col-span-8 tech-surface border border-slate-200 rounded-xl divide-y divide-slate-200">
+          {/* 1. Cliente */}
+          <section className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[#090B0E]">Cliente</h2>
+              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
                 <button
                   type="button"
                   onClick={() => setCustomerMode('existing')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer border ideal-pill-pop ${
+                  className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     customerMode === 'existing'
-                      ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                      : 'text-slate-400 hover:text-white border-transparent'
+                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Já é cliente
+                  Cadastrado
                 </button>
                 <button
                   type="button"
                   onClick={() => setCustomerMode('quick')}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer border ideal-pill-pop ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md cursor-pointer ${
                     customerMode === 'quick'
-                      ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                      : 'text-slate-400 hover:text-white border-transparent'
+                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Novo cliente</span>
+                  <UserPlus className="w-3 h-3" />
+                  <span>Novo</span>
                 </button>
               </div>
             </div>
 
             {customerMode === 'existing' ? (
-              <div className="space-y-3">
-                <div className="grid sm:grid-cols-12 gap-3">
-                  <div className="sm:col-span-5">
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Busca instantânea (Nome, CPF ou WhatsApp)
-                    </label>
+              <div className="space-y-2.5">
+                <div className="grid sm:grid-cols-12 gap-2.5">
+                  <div className="sm:col-span-4">
                     <div className="relative">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={customerSearch}
@@ -641,42 +795,38 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                             }
                           }
                         }}
-                        placeholder="Digite nome ou CPF..."
-                        className={`${inputClass} pl-9`}
+                        placeholder="Buscar nome ou CPF..."
+                        aria-label="Buscar cliente por nome, CPF ou WhatsApp"
+                        className={`${inputClass} pl-8`}
                       />
                     </div>
                   </div>
-                  <div className="sm:col-span-4">
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Cliente * ({filteredCustomers.length})
-                    </label>
+                  <div className="sm:col-span-5">
                     <select
                       value={customerId}
                       onChange={(e) => {
                         setCustomerId(e.target.value);
                         setSelectedRxId('new');
                       }}
+                      aria-label="Selecionar cliente"
                       className={inputClass}
                     >
-                      <option value="">Escolher cliente...</option>
+                      <option value="">Selecionar cliente ({filteredCustomers.length})...</option>
                       {filteredCustomers.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name} · {c.phone}
-                          {c.cpf ? ` · ${c.cpf}` : ''}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div className="sm:col-span-3">
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Vendedor(a)
-                    </label>
                     <select
                       value={sellerId}
                       onChange={(e) => setSellerId(e.target.value)}
+                      aria-label="Vendedor"
                       className={inputClass}
                     >
-                      <option value="">Sem vendedor (Balcão)</option>
+                      <option value="">Balcão</option>
                       {sellers.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
@@ -686,109 +836,83 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {customerSearch.trim() && filteredCustomers.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {filteredCustomers.slice(0, 6).map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => {
-                          setCustomerId(c.id);
-                          setSelectedRxId('new');
-                        }}
-                        className={`px-2.5 py-1.5 text-xs rounded-lg border cursor-pointer transition-colors ${
-                          customerId === c.id
-                            ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-[#FFD000] font-semibold'
-                            : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {c.name} {c.cpf ? `· ${c.cpf}` : ''}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {selectedCustomer && (!selectedCustomer.birthDate || !isValidWhatsAppPhone(selectedCustomer.phone)) && (
-                  <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/35 text-xs text-amber-200">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>
-                      Cadastro incompleto: preencha{' '}
-                      {!selectedCustomer.birthDate ? 'data de nascimento' : ''}
-                      {!selectedCustomer.birthDate && !isValidWhatsAppPhone(selectedCustomer.phone) ? ' e ' : ''}
-                      {!isValidWhatsAppPhone(selectedCustomer.phone) ? 'WhatsApp válido' : ''} na aba Clientes para salvar esta OS.
-                    </span>
-                  </div>
-                )}
+                {selectedCustomer &&
+                  (!selectedCustomer.birthDate ||
+                    !isValidWhatsAppPhone(selectedCustomer.phone)) && (
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        Complete{' '}
+                        {!selectedCustomer.birthDate ? 'data de nascimento' : ''}
+                        {!selectedCustomer.birthDate &&
+                        !isValidWhatsAppPhone(selectedCustomer.phone)
+                          ? ' e '
+                          : ''}
+                        {!isValidWhatsAppPhone(selectedCustomer.phone)
+                          ? 'WhatsApp válido'
+                          : ''}{' '}
+                        na aba Clientes para salvar esta OS.
+                      </span>
+                    </div>
+                  )}
               </div>
             ) : (
-              <div className="space-y-3">
-                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Nome completo *
-                    </label>
+              <div className="space-y-2.5">
+                <div className="grid sm:grid-cols-12 gap-2.5">
+                  <div className="sm:col-span-5">
                     <input
                       required
                       maxLength={100}
                       value={qName}
                       onChange={(e) => setQName(e.target.value)}
-                      placeholder="Ex.: Maria Silva"
+                      placeholder="Nome completo *"
+                      aria-label="Nome completo do cliente"
                       className={inputClass}
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      WhatsApp (com DDD) *
-                    </label>
+                  <div className="sm:col-span-4">
                     <input
                       required
                       maxLength={24}
                       value={qPhone}
                       onChange={(e) => setQPhone(e.target.value)}
-                      placeholder="(11) 99999-0000"
+                      placeholder="WhatsApp com DDD *"
+                      aria-label="WhatsApp do cliente"
                       className={`${inputClass} font-mono`}
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Data de nascimento *
-                    </label>
+                  <div className="sm:col-span-3">
                     <input
                       type="date"
                       required
                       value={qBirth}
                       onChange={(e) => setQBirth(e.target.value)}
+                      aria-label="Data de nascimento"
+                      title="Data de nascimento *"
                       className={inputClass}
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Vendedor(a)
-                    </label>
-                    <select
-                      value={sellerId}
-                      onChange={(e) => setSellerId(e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="">Sem vendedor (Balcão)</option>
-                      {sellers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
                 </div>
-
-                <div className="sm:max-w-xs">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Convênio / Parceria (opcional)
-                  </label>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={sellerId}
+                    onChange={(e) => setSellerId(e.target.value)}
+                    aria-label="Vendedor"
+                    className={inputClass}
+                  >
+                    <option value="">Sem vendedor (Balcão)</option>
+                    {sellers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        Vendedor: {s.name}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     maxLength={60}
                     value={qConvenio}
                     onChange={(e) => setQConvenio(e.target.value)}
-                    placeholder="Particular ou convênio"
+                    placeholder="Convênio (opcional)"
+                    aria-label="Convênio"
                     className={inputClass}
                   />
                 </div>
@@ -796,187 +920,402 @@ export const NewOrderWorkbench: React.FC<Props> = ({
             )}
           </section>
 
-          {/* Bloco 2: Grau dos Óculos (Receita) */}
-          <section id="os-step-2" className="tech-surface border border-white/10 rounded-xl p-5 space-y-4 scroll-mt-20">
+          {/* 2. Óculos (Armação e Lente) */}
+          <section className="p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Eye className="w-4 h-4 text-[#FFD000]" />
-                <h2 className="font-display text-base font-semibold text-white">
-                  2. Grau dos óculos (Receita)
-                </h2>
-              </div>
-
-              <div className="flex items-center gap-1 p-1 tech-inset border border-white/10 rounded-lg">
+              <h2 className="text-sm font-semibold text-[#090B0E]">Armação e Lente</h2>
+              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
                 <button
                   type="button"
-                  onClick={() => setIncludePrescription(true)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border cursor-pointer ideal-pill-pop ${
-                    includePrescription
-                      ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-[#FFD000] font-semibold'
-                      : 'border-transparent text-slate-400 hover:text-white'
+                  onClick={() => setIsCustomerFrame(false)}
+                  className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                    !isCustomerFrame
+                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Tem receita / grau
+                  Armação do Estoque
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIncludePrescription(false)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border cursor-pointer ideal-pill-pop ${
-                    !includePrescription
-                      ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-[#FFD000] font-semibold'
-                      : 'border-transparent text-slate-400 hover:text-white'
+                  onClick={() => {
+                    setIsCustomerFrame(true);
+                    setFrameProductId('');
+                    if (!frameDescription.trim()) {
+                      setFrameDescription('Armação Própria do Cliente');
+                    }
+                  }}
+                  className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                    isCustomerFrame
+                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Sem grau (Solar / Ajuste)
+                  Armação do Cliente
                 </button>
               </div>
             </div>
 
-            {includePrescription && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  {customerMode === 'existing' && customerRxList.length > 0 && (
-                    <div className="flex-1 min-w-[220px] max-w-md">
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Usar receita já salva do cliente
-                      </label>
-                      <select
-                        value={selectedRxId}
-                        onChange={(e) => applyExistingRx(e.target.value)}
-                        className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                      >
-                        <option value="new">Digitar nova receita</option>
-                        {customerRxList.map((rx) => (
-                          <option key={rx.id} value={rx.id}>
-                            {formatDateBR(rx.examDate)} · Direito {rx.odEsf} | Esquerdo {rx.oeEsf}
-                          </option>
-                        ))}
-                      </select>
+            {!isCustomerFrame ? (
+              <>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <ScanLine className="w-3.5 h-3.5 text-amber-700 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={frameBarcodeInput}
+                        onChange={(e) => setFrameBarcodeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleBarcodeFrameLookup();
+                          }
+                        }}
+                        placeholder="Código de barras ou SKU + Enter"
+                        aria-label="Código de barras ou SKU da armação"
+                        className={`${inputClass} pl-8 font-mono`}
+                      />
                     </div>
-                  )}
-
-                  <div>
-                    <span className="block text-xs font-medium text-slate-300 mb-1">
-                      Onde foi feito o exame?
-                    </span>
-                    <div className="inline-flex items-center gap-1 p-1 tech-inset border border-white/10 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => setOrigin('otica_optometrista')}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md border cursor-pointer whitespace-nowrap ideal-pill-pop ${
-                          origin === 'otica_optometrista'
-                            ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-[#FFD000] font-semibold'
-                            : 'border-transparent text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        Exame na Ótica
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOrigin('receita_externa')}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md border cursor-pointer whitespace-nowrap ideal-pill-pop ${
-                          origin === 'receita_externa'
-                            ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-[#FFD000] font-semibold'
-                            : 'border-transparent text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        Receita Externa
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Tipo de lente + copiar grau */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {Object.entries(LENS_TYPE_LABELS).map(([k, label]) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setLensType(k as LensType)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ideal-pill-pop ${
-                          lensType === k
-                            ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-[#FFD000] font-semibold'
-                            : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      onClick={handleBarcodeFrameLookup}
+                      className="px-3 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer shrink-0"
+                    >
+                      Bip
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={copyOdToOe}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#FFD000] bg-[#FFD000]/12 border border-[#FFD000]/40 rounded-lg hover:bg-[#FFD000]/20 cursor-pointer ideal-pill-pop"
+                  <select
+                    value={frameProductId}
+                    onChange={(e) => handleSelectFrame(e.target.value)}
+                    aria-label="Armação do estoque"
+                    className={inputClass}
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copiar Direito → Esquerdo</span>
-                  </button>
+                    <option value="">Escolher do estoque (reserva automática)...</option>
+                    {frames.map((f) => {
+                      const avail = getAvailableProductQty(f);
+                      return (
+                        <option key={f.id} value={f.id}>
+                          {f.sku} · {f.name} ({formatBRL(f.salePrice)} · Disp. {avail}
+                          {(f.reservedQty || 0) > 0 ? ` / Res. ${f.reservedQty}` : ''})
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
 
-                {/* Cartões OD / OE com botões rápidos +/- e seletores */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <RxEyeCard
-                    eyeLabel="Olho Direito"
-                    eyeBadge="OD"
-                    values={{
-                      esf: odEsf,
-                      cil: odCil,
-                      eixo: odEixo,
-                      add: odAdd,
-                      dnp: odDnp,
-                      altura: odAltura,
-                    }}
-                    onChange={handleOdChange}
-                  />
-                  <RxEyeCard
-                    eyeLabel="Olho Esquerdo"
-                    eyeBadge="OE"
-                    values={{
-                      esf: oeEsf,
-                      cil: oeCil,
-                      eixo: oeEixo,
-                      add: oeAdd,
-                      dnp: oeDnp,
-                      altura: oeAltura,
-                    }}
-                    onChange={handleOeChange}
-                  />
+                {selectedFrameProduct &&
+                  selectedFrameProduct.category !== 'servico' &&
+                  getAvailableProductQty(selectedFrameProduct) <= 0 && (
+                    <p className="text-[11px] text-rose-600 font-medium">
+                      Atenção: armação sem saldo disponível para reserva ({selectedFrameProduct.reservedQty || 0} reservada(s)).
+                    </p>
+                  )}
+              </>
+            ) : (
+              <div className="p-3.5 rounded-lg bg-amber-50/70 border border-amber-200 space-y-2.5 ideal-pop">
+                <p className="text-xs font-semibold text-amber-900">
+                  Checklist obrigatório de avarias pré-existentes (Armação do Cliente)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {DAMAGE_CHECKLIST_OPTIONS.map((opt) => {
+                    const active = selectedDamageFlags.includes(opt);
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => toggleDamageFlag(opt)}
+                        className={`px-2.5 py-1 text-[11px] rounded-md border cursor-pointer ${
+                          active
+                            ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
+                            : 'bg-white text-slate-700 border-amber-200 hover:border-amber-400'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
                 </div>
+                <input
+                  maxLength={140}
+                  value={damageNotes}
+                  onChange={(e) => setDamageNotes(e.target.value)}
+                  placeholder="Detalhe riscos, charneira ou termo de responsabilidade da peça..."
+                  className={inputClass}
+                />
+              </div>
+            )}
 
-                {/* Revisão automática +365 dias */}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-[#FFD000]/10 border border-[#FFD000]/30 text-xs">
-                  <span className="text-slate-200">
-                    Exame em <strong className="font-mono text-white">{formatDateBR(examDate)}</strong>
-                  </span>
-                  <span className="font-semibold text-[#FFD000]">
-                    Revisão anual automática (+365 dias):{' '}
-                    <span className="font-mono text-white">{formatDateBR(computedExpiryISO)}</span>
-                  </span>
-                </div>
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">
+                  Armação / Produto *
+                </label>
+                <input
+                  required
+                  maxLength={120}
+                  list="ideal-frame-presets"
+                  value={frameDescription}
+                  onChange={(e) => setFrameDescription(e.target.value)}
+                  placeholder="Ex.: Armação Acetato ou Própria"
+                  className={inputClass}
+                />
+                <datalist id="ideal-frame-presets">
+                  <option value="Armação Própria do Cliente" />
+                  <option value="Armação Acetato" />
+                  <option value="Armação Metal / Titânio" />
+                  <option value="Óculos Solar" />
+                  <option value="Conserto / Ajuste" />
+                </datalist>
+              </div>
 
-                {/* Medidas técnicas e anotações extras */}
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">
+                  Lente / Serviço *
+                </label>
+                <input
+                  required
+                  maxLength={160}
+                  list="ideal-lens-presets"
+                  value={lensDescription}
+                  onChange={(e) => setLensDescription(e.target.value)}
+                  placeholder="Ex.: Visão Simples 1.56 ou Solar"
+                  className={inputClass}
+                />
+                <datalist id="ideal-lens-presets">
+                  <option value="Visão Simples 1.56" />
+                  <option value="Visão Simples Fina 1.67" />
+                  <option value="Multifocal Digital" />
+                  <option value="Bifocal" />
+                  <option value="Solar sem Grau" />
+                  <option value="Solar c/ Grau" />
+                  <option value="Lente de Contato" />
+                  <option value="Solda / Troca de Plaqueta" />
+                </datalist>
+              </div>
+            </div>
+
+            {/* Tratamentos da lente */}
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-600">Tratamentos da Lente:</span>
                 <button
                   type="button"
-                  onClick={() => setShowAdvancedRx((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-[#FFD000] cursor-pointer"
+                  onClick={() => setShowLabDetails((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-amber-700 cursor-pointer"
                 >
-                  {showAdvancedRx ? (
+                  {showLabDetails ? (
                     <ChevronUp className="w-3.5 h-3.5" />
                   ) : (
                     <ChevronDown className="w-3.5 h-3.5" />
                   )}
                   <span>
-                    {showAdvancedRx
-                      ? 'Ocultar diagrama e observações extras da receita'
-                      : '+ Diagrama OD/OE, aro/prisma, optometrista e observações extras'}
+                    Montagem ({assemblyType === 'montagem_propria' ? 'Oficina própria' : labName || 'Lab externo'})
                   </span>
                 </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {TREATMENT_OPTIONS.map((t) => {
+                  const active = selectedTreatments.includes(t);
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => toggleTreatment(t)}
+                      className={`px-2.5 py-1 text-xs rounded-md border cursor-pointer ${
+                        active
+                          ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  );
+                })}
+                <input
+                  maxLength={50}
+                  value={extraTreatment}
+                  onChange={(e) => setExtraTreatment(e.target.value)}
+                  placeholder="Outro tratamento..."
+                  className="px-2.5 py-1 text-xs bg-white text-slate-900 border border-slate-300 rounded-md focus:outline-none focus:border-amber-500 min-w-[140px]"
+                />
+              </div>
+            </div>
+
+            {showLabDetails && (
+              <div className="space-y-3 pt-2 border-t border-slate-200 ideal-pop">
+                <div className="grid sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">Montagem</label>
+                    <select
+                      value={assemblyType}
+                      onChange={(e) => {
+                        const val = e.target.value as AssemblyType;
+                        setAssemblyType(val);
+                        if (val === 'montagem_propria') setLabName('Oficina Própria');
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="montagem_propria">Oficina própria</option>
+                      <option value="lab_externo">Laboratório externo</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">Laboratório</label>
+                    <input
+                      maxLength={80}
+                      value={labName}
+                      onChange={(e) => setLabName(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">Código Lab</label>
+                    <input
+                      maxLength={40}
+                      value={labOrderCode}
+                      onChange={(e) => setLabOrderCode(e.target.value)}
+                      className={`${inputClass} font-mono`}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 3. Receita / Grau (Obrigatória p/ Grau; dispensada em Óculos Solar sem Grau) */}
+          <section className="p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[#090B0E]">
+                  Receita / Grau (OD e OE)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Obrigatória para óculos com grau · Dispensada apenas para solar sem grau
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSolarNoRx(false);
+                    setIncludePrescription(true);
+                  }}
+                  className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                    !isSolarNoRx
+                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Informar / Vincular Receita
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSolarNoRx(true);
+                    setIncludePrescription(false);
+                  }}
+                  className={`px-2.5 py-1 text-xs rounded-md cursor-pointer ${
+                    isSolarNoRx
+                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Óculos Solar sem Grau
+                </button>
+              </div>
+            </div>
+
+            {!isSolarNoRx && includePrescription && (
+              <div className="space-y-4 ideal-pop">
+                <div className="grid sm:grid-cols-3 gap-2.5">
+                  {customerMode === 'existing' && customerRxList.length > 0 && (
+                    <select
+                      value={selectedRxId}
+                      onChange={(e) => applyExistingRx(e.target.value)}
+                      aria-label="Receita salva"
+                      className={inputClass}
+                    >
+                      <option value="new">Nova receita</option>
+                      {customerRxList.map((rx) => (
+                        <option key={rx.id} value={rx.id}>
+                          {formatDateBR(rx.examDate)} · {rx.odEsf} / {rx.oeEsf}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    value={origin}
+                    onChange={(e) => setOrigin(e.target.value as PrescriptionOrigin)}
+                    aria-label="Origem da receita"
+                    className={inputClass}
+                  >
+                    <option value="otica_optometrista">Exame na Ótica</option>
+                    <option value="receita_externa">Receita Externa</option>
+                  </select>
+                  <select
+                    value={lensType}
+                    onChange={(e) => setLensType(e.target.value as LensType)}
+                    aria-label="Tipo de lente"
+                    className={inputClass}
+                  >
+                    {Object.entries(LENS_TYPE_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <RxCompactGrid
+                  od={{
+                    esf: odEsf,
+                    cil: odCil,
+                    eixo: odEixo,
+                    add: odAdd,
+                    dnp: odDnp,
+                    altura: odAltura,
+                  }}
+                  oe={{
+                    esf: oeEsf,
+                    cil: oeCil,
+                    eixo: oeEixo,
+                    add: oeAdd,
+                    dnp: oeDnp,
+                    altura: oeAltura,
+                  }}
+                  onOdChange={handleOdChange}
+                  onOeChange={handleOeChange}
+                  onCopyOdToOe={copyOdToOe}
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedRx((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-amber-700 cursor-pointer"
+                  >
+                    {showAdvancedRx ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {showAdvancedRx
+                        ? 'Ocultar diagrama e detalhes'
+                        : 'Diagrama, médico/CRM, aro e observações'}
+                    </span>
+                  </button>
+                  <span>
+                    Revisão anual:{' '}
+                    <strong className="font-mono text-slate-700">{formatDateBR(computedExpiryISO)}</strong>
+                  </span>
+                </div>
 
                 {showAdvancedRx && (
-                  <div className="space-y-4 pt-2 border-t border-white/10 ideal-pop">
-
+                  <div className="space-y-3 pt-2 border-t border-slate-200 ideal-pop">
                     <OpticalRxDiagram
                       od={{
                         esf: odEsf,
@@ -998,442 +1337,195 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                       medidaAro={medidaAro}
                       prisma={prisma}
                     />
-
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">
-                          Optometrista / Médico
-                        </label>
-                        <input
-                          maxLength={80}
-                          value={profName}
-                          onChange={(e) => setProfName(e.target.value)}
-                          placeholder="Nome ou CRM/CBO"
-                          className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">
-                          Data do exame
-                        </label>
-                        <input
-                          type="date"
-                          value={examDate}
-                          onChange={(e) => setExamDate(e.target.value)}
-                          className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">
-                          Medidas Armação (Aro-Ponte-Haste)
-                        </label>
-                        <input
-                          maxLength={24}
-                          value={medidaAro}
-                          onChange={(e) => setMedidaAro(e.target.value)}
-                          placeholder="Ex.: 52-18-140"
-                          className={`${inputClass} font-mono py-2`}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">
-                          Prisma / Base
-                        </label>
-                        <input
-                          maxLength={24}
-                          value={prisma}
-                          onChange={(e) => setPrisma(e.target.value)}
-                          placeholder="Ex.: 2Δ Base Nasal"
-                          className={`${inputClass} font-mono py-2`}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="block text-xs font-medium text-slate-300">
-                        Informações extras da receita (toque para preencher sem digitar)
-                      </label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          'Cansaço visual',
-                          'Uso no computador',
-                          'Direção noturna',
-                          'Dificuldade p/ perto',
-                          'Lente anterior riscada',
-                          'Troca de plaquetas / ajuste',
-                        ].map((obs) => {
-                          const active = extraDetails.includes(obs);
-                          return (
-                            <button
-                              key={obs}
-                              type="button"
-                              onClick={() =>
-                                setExtraDetails((prev) => {
-                                  const parts = prev
-                                    .split(' · ')
-                                    .map((s) => s.trim())
-                                    .filter(Boolean);
-                                  if (parts.includes(obs)) {
-                                    return parts.filter((s) => s !== obs).join(' · ');
-                                  }
-                                  return [...parts, obs].join(' · ');
-                                })
-                              }
-                              className={`px-2.5 py-1 text-[11px] font-medium rounded border cursor-pointer ideal-pill-pop ${
-                                active
-                                  ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                                  : 'bg-white/[0.05] text-slate-300 border-white/15 hover:text-white'
-                              }`}
-                            >
-                              {active ? '✓ ' : '+ '}
-                              {obs}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <textarea
-                        rows={2}
-                        maxLength={400}
-                        value={extraDetails}
-                        onChange={(e) => setExtraDetails(e.target.value)}
-                        placeholder="Outras anotações sobre adaptação, grau ou observação do cliente..."
-                        className={`${inputClass} py-2`}
+                    <div className="grid sm:grid-cols-2 gap-2.5">
+                      <input
+                        maxLength={80}
+                        value={profName}
+                        onChange={(e) => setProfName(e.target.value)}
+                        placeholder="Optometrista / Médico (nome ou CRM)"
+                        className={inputClass}
+                      />
+                      <input
+                        type="date"
+                        value={examDate}
+                        onChange={(e) => setExamDate(e.target.value)}
+                        aria-label="Data do exame"
+                        className={inputClass}
+                      />
+                      <input
+                        maxLength={24}
+                        value={medidaAro}
+                        onChange={(e) => setMedidaAro(e.target.value)}
+                        placeholder="Aro-Ponte-Haste (ex.: 52-18-140)"
+                        className={`${inputClass} font-mono`}
+                      />
+                      <input
+                        maxLength={24}
+                        value={prisma}
+                        onChange={(e) => setPrisma(e.target.value)}
+                        placeholder="Prisma / Base"
+                        className={`${inputClass} font-mono`}
                       />
                     </div>
+                    <textarea
+                      rows={2}
+                      maxLength={400}
+                      value={extraDetails}
+                      onChange={(e) => setExtraDetails(e.target.value)}
+                      placeholder="Observações sobre adaptação ou grau..."
+                      className={inputClass}
+                    />
                   </div>
                 )}
               </div>
             )}
           </section>
-
-          {/* Bloco 3: Armação e Lentes */}
-          <section id="os-step-3" className="tech-surface border border-white/10 rounded-xl p-5 space-y-4 scroll-mt-20">
-            <div className="flex items-center gap-2">
-              <Glasses className="w-4 h-4 text-[#FFD000]" />
-              <h2 className="font-display text-base font-semibold text-white">
-                3. Armação e Lentes
-              </h2>
-            </div>
-
-            {/* Leitor rápido de código de barras / SKU */}
-            <div className="tech-inset border border-[#FFD000]/25 rounded-lg p-3 space-y-2">
-              <label className="block text-xs font-semibold text-[#FFD000]">
-                Leitor rápido de Código de Barras ou SKU da Armação
-              </label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <ScanLine className="w-4 h-4 text-[#FFD000] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={frameBarcodeInput}
-                    onChange={(e) => setFrameBarcodeInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleBarcodeFrameLookup();
-                      }
-                    }}
-                    placeholder="Bipe o código de barras ou digite SKU (ex.: ARM-TOR-01) + Enter..."
-                    className={`${inputClass} pl-9 font-mono`}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={handleBarcodeFrameLookup}
-                  className="px-3.5 py-2 text-xs font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer shrink-0"
-                >
-                  Buscar SKU
-                </button>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Escolher armação do estoque
-                </label>
-                <select
-                  value={frameProductId}
-                  onChange={(e) => handleSelectFrame(e.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">Armação própria do cliente / digitar ao lado</option>
-                  {frames.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.sku} · {f.name} ({formatBRL(f.salePrice)} · {f.stockQty} un.)
-                    </option>
-                  ))}
-                </select>
-                {selectedFrameProduct && selectedFrameProduct.stockQty <= 0 && (
-                  <p className="text-[11px] text-rose-400 mt-1 font-medium">
-                    Atenção: armação sem saldo em estoque ({selectedFrameProduct.stockQty} un.).
-                  </p>
-                )}
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Qual é a armação? *
-                </label>
-                <input
-                  required
-                  maxLength={120}
-                  value={frameDescription}
-                  onChange={(e) => setFrameDescription(e.target.value)}
-                  placeholder="Toque abaixo ou digite..."
-                  className={inputClass}
-                />
-                <div className="flex flex-wrap gap-1.5 mt-1.5">
-                  {[
-                    'Armação Própria do Cliente',
-                    'Armação Acetato',
-                    'Armação Metal / Titânio',
-                    'Óculos Solar',
-                    'Conserto / Ajuste',
-                  ].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => {
-                        setFrameProductId('');
-                        setFrameDescription(preset);
-                      }}
-                      className={`px-2 py-1 text-[11px] font-medium rounded border cursor-pointer ideal-pill-pop ${
-                        frameDescription === preset
-                          ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                          : 'bg-white/[0.05] text-slate-300 border-white/15 hover:text-white'
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Qual é a lente? *
-                </label>
-                <input
-                  required
-                  maxLength={160}
-                  value={lensDescription}
-                  onChange={(e) => setLensDescription(e.target.value)}
-                  placeholder="Toque abaixo ou digite..."
-                  className={inputClass}
-                />
-                <div className="flex flex-wrap gap-1.5 mt-1.5">
-                  {[
-                    'Visão Simples 1.56',
-                    'Visão Simples Fina 1.67',
-                    'Multifocal Digital',
-                    'Bifocal',
-                    'Solar c/ Grau',
-                    'Lente de Contato',
-                    'Solda / Troca de Plaqueta',
-                  ].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setLensDescription(preset)}
-                      className={`px-2 py-1 text-[11px] font-medium rounded border cursor-pointer ideal-pill-pop ${
-                        lensDescription === preset
-                          ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                          : 'bg-white/[0.05] text-slate-300 border-white/15 hover:text-white'
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Tratamentos (toque para marcar ou remover)
-                </label>
-                <input
-                  maxLength={120}
-                  value={treatments}
-                  onChange={(e) => setTreatments(e.target.value)}
-                  className={inputClass}
-                />
-                <div className="flex flex-wrap gap-1.5 mt-1.5">
-                  {['Antirreflexo', 'Filtro Azul', 'Fotossensível', 'Polarizado', 'Anti-risco'].map(
-                    (tag) => {
-                      const active = treatments.includes(tag);
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() =>
-                            setTreatments((prev) => {
-                              const parts = prev
-                                .split(' + ')
-                                .map((s) => s.trim())
-                                .filter(Boolean);
-                              if (parts.includes(tag)) {
-                                return parts.filter((s) => s !== tag).join(' + ');
-                              }
-                              return [...parts, tag].join(' + ');
-                            })
-                          }
-                          className={`px-2 py-1 text-[11px] font-medium rounded border cursor-pointer ideal-pill-pop ${
-                            active
-                              ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                              : 'bg-white/[0.06] text-slate-200 border-white/15 hover:text-[#FFD000]'
-                          }`}
-                        >
-                          {active ? '✓ ' : '+ '}
-                          {tag}
-                        </button>
-                      );
-                    }
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowLabDetails((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-[#FFD000] cursor-pointer"
-            >
-              {showLabDetails ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {showLabDetails
-                  ? 'Ocultar dados de laboratório e montagem'
-                  : 'Onde será montado? (Oficina própria / Laboratório externo)'}
-              </span>
-            </button>
-
-            {showLabDetails && (
-              <div className="grid sm:grid-cols-3 gap-3 pt-2 border-t border-white/10 ideal-pop">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Montagem
-                  </label>
-                  <select
-                    value={assemblyType}
-                    onChange={(e) => {
-                      const val = e.target.value as AssemblyType;
-                      setAssemblyType(val);
-                      if (val === 'montagem_propria') setLabName('Oficina Própria');
-                    }}
-                    className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  >
-                    <option value="montagem_propria">Montagem na própria loja</option>
-                    <option value="lab_externo">Laboratório externo</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Nome do laboratório
-                  </label>
-                  <input
-                    maxLength={80}
-                    value={labName}
-                    onChange={(e) => setLabName(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Código no laboratório
-                  </label>
-                  <input
-                    maxLength={40}
-                    value={labOrderCode}
-                    onChange={(e) => setLabOrderCode(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-              </div>
-            )}
-          </section>
         </div>
 
-        {/* Coluna Direita (4 cols): Valor, Prazo e Botão Salvar */}
-        <aside id="os-step-4" className="xl:col-span-4 tech-surface tech-reticle border border-white/10 rounded-xl p-5 space-y-5 xl:sticky xl:top-20 scroll-mt-20">
-          <div className="flex items-center gap-2">
-            <Wrench className="w-4 h-4 text-[#FFD000]" />
-            <h2 className="font-display text-base font-semibold text-white">
-              4. Valor e Entrega
-            </h2>
-          </div>
+        {/* Coluna Direita: Valor, Desconto c/ Trava, Entrega e Ação */}
+        <aside className="lg:col-span-4 tech-surface border border-slate-200 rounded-xl p-5 space-y-4 lg:sticky lg:top-20">
+          <h2 className="text-sm font-semibold text-[#090B0E]">Valor e Entrega</h2>
 
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Valor Total (R$) *
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  value={totalAmount}
-                  onChange={(e) => setTotalAmount(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Sinal pago hoje (R$)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={depositAmount}
-                  onChange={(e) => setDepositAmount(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                />
-              </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Subtotal (R$) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={totalAmount}
+                onChange={(e) => setTotalAmount(e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
             </div>
-
-            {totalNum > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { label: 'Sem sinal', val: 0 },
-                  { label: 'Sinal 50%', val: Number((totalNum / 2).toFixed(2)) },
-                  { label: 'Pago total', val: totalNum },
-                ].map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => setDepositAmount(String(opt.val))}
-                    className="px-2 py-1 text-[11px] font-medium text-slate-300 bg-white/[0.05] hover:text-[#FFD000] border border-white/15 rounded cursor-pointer ideal-pill-pop"
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-300">
-                Data prevista para entrega
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">
+                Desconto (R$) · Teto {ROLE_DISCOUNT_LIMITS[operatorRole]}%
               </label>
               <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                type="number"
+                step="0.01"
+                min="0"
+                value={discountAmount}
+                onChange={(e) => setDiscountAmount(e.target.value)}
+                className={`${inputClass} font-mono`}
               />
-              <div className="flex flex-wrap gap-1.5">
+            </div>
+          </div>
+
+          {discountNum > 0 && (
+            <div
+              className={`rounded-lg px-3 py-2 text-xs border ${
+                !discountCheck.ok
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              <div className="flex items-center justify-between font-mono tabular-nums">
+                <span>Desconto aplicado:</span>
+                <strong>
+                  {discountCheck.percent.toFixed(1)}% · Líquido {formatBRL(netTotalNum)}
+                </strong>
+              </div>
+              {discountCheck.percent > discountCheck.maxAllowedPercent && (
+                <label className="mt-2 flex items-start gap-2 text-[11px] font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={managerOverride}
+                    onChange={(e) => setManagerOverride(e.target.checked)}
+                    className="mt-0.5 accent-[#090B0E]"
+                  />
+                  <span>
+                    Autorização do Gerente (acima de {discountCheck.maxAllowedPercent}% — gera log de auditoria)
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs text-slate-600 mb-1">Entrada hoje (R$)</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={depositAmount}
+              onChange={(e) => setDepositAmount(e.target.value)}
+              className={`${inputClass} font-mono`}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs text-slate-600">Forma de pagamento</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['pix', 'Pix'],
+                  ['dinheiro', 'Dinheiro'],
+                  ['debito', 'Débito'],
+                  ['credito', 'Crédito'],
+                  ['crediario', 'Crediário'],
+                  ['convenio', 'Convênio'],
+                  ['link_pagamento', 'Link Pag.'],
+                  ['transferencia', 'TED / Transf.'],
+                  ['boleto', 'Boleto'],
+                ] as [PaymentMethod, string][]
+              ).map(([method, shortLabel]) => (
+                <button
+                  key={method}
+                  type="button"
+                  title={PAYMENT_LABELS[method]}
+                  onClick={() => {
+                    setPaymentMethod(method);
+                    if (
+                      method !== 'credito' &&
+                      method !== 'crediario' &&
+                      method !== 'link_pagamento' &&
+                      method !== 'boleto'
+                    ) {
+                      setInstallmentsCount(1);
+                    }
+                  }}
+                  className={`px-2 py-1.5 text-[11px] rounded-lg border cursor-pointer truncate ${
+                    paymentMethod === method
+                      ? 'bg-[#090B0E] border-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {shortLabel}
+                </button>
+              ))}
+            </div>
+
+            {(paymentMethod === 'credito' ||
+              paymentMethod === 'crediario' ||
+              paymentMethod === 'link_pagamento' ||
+              paymentMethod === 'boleto') && (
+              <select
+                value={installmentsCount}
+                onChange={(e) => setInstallmentsCount(Number(e.target.value))}
+                aria-label="Parcelas"
+                className={`${inputClass} font-mono`}
+              >
+                {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                  <option key={n} value={n}>
+                    {n}x de {formatBRL((netTotalNum > 0 ? netTotalNum : 0) / n)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs text-slate-600">Entrega prevista</label>
+              <div className="flex items-center gap-2 text-[11px]">
                 {[
                   { label: 'Hoje', days: 0 },
-                  { label: '2 dias', days: 2 },
-                  { label: '4 dias', days: 4 },
-                  { label: '7 dias', days: 7 },
+                  { label: '+2d', days: 2 },
+                  { label: '+4d', days: 4 },
+                  { label: '+7d', days: 7 },
                 ].map((d) => {
                   const iso = addDaysISO(d.days);
                   return (
@@ -1441,10 +1533,10 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                       key={d.label}
                       type="button"
                       onClick={() => setDueDate(iso)}
-                      className={`px-2 py-1 text-[11px] font-medium rounded border cursor-pointer ideal-pill-pop ${
+                      className={`cursor-pointer ${
                         dueDate === iso
-                          ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                          : 'bg-white/[0.05] text-slate-300 border-white/15 hover:text-white'
+                          ? 'text-amber-700 font-semibold'
+                          : 'text-slate-500 hover:text-slate-900'
                       }`}
                     >
                       {d.label}
@@ -1453,106 +1545,96 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                 })}
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={() => setShowOrderExtras((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#FFD000] cursor-pointer"
-            >
-              {showOrderExtras ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-              <span>{showOrderExtras ? 'Ocultar opções extras' : 'Observações, loja e etapa inicial'}</span>
-            </button>
-
-            {showOrderExtras && (
-              <div className="space-y-3 pt-1 border-t border-white/10 ideal-pop">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Etapa inicial
-                  </label>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as ServiceOrderStatus)}
-                    className="w-full px-2.5 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  >
-                    <option value="orcamento">{OS_STATUS_LABELS.orcamento}</option>
-                    <option value="aprovado">{OS_STATUS_LABELS.aprovado}</option>
-                  </select>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Para enviar para <strong className="text-white">Em Montagem</strong>, confirme o pagamento ou crediário no Caixa.
-                  </p>
-                </div>
-
-                {stores.length > 1 && (
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Unidade
-                    </label>
-                    <select
-                      value={storeId}
-                      onChange={(e) => setStoreId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                    >
-                      {stores.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Observações do pedido
-                  </label>
-                  <textarea
-                    rows={2}
-                    maxLength={400}
-                    value={orderNotes}
-                    onChange={(e) => setOrderNotes(e.target.value)}
-                    placeholder="Ajuste de haste, entrega urgente..."
-                    className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-              </div>
-            )}
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className={inputClass}
+            />
           </div>
 
-          <div className="border-t border-white/10 pt-4 space-y-2 text-sm">
-            <div className="flex justify-between text-slate-400">
-              <span>Total do pedido</span>
-              <span className="font-mono font-medium text-white tabular-nums">
-                {formatBRL(totalNum)}
+          <button
+            type="button"
+            onClick={() => setShowOrderExtras((v) => !v)}
+            className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-amber-700 cursor-pointer"
+          >
+            {showOrderExtras ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+            <span>{showOrderExtras ? 'Ocultar opções' : 'Observações e etapa inicial'}</span>
+          </button>
+
+          {showOrderExtras && (
+            <div className="space-y-2.5 pt-2 border-t border-slate-200 ideal-pop">
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as ServiceOrderStatus)}
+                aria-label="Etapa inicial"
+                className={inputClass}
+              >
+                <option value="orcamento">{OS_STATUS_LABELS.orcamento}</option>
+                <option value="aprovado">{OS_STATUS_LABELS.aprovado}</option>
+              </select>
+
+              {stores.length > 1 && (
+                <select
+                  value={storeId}
+                  onChange={(e) => setStoreId(e.target.value)}
+                  aria-label="Unidade"
+                  className={inputClass}
+                >
+                  {stores.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <textarea
+                rows={2}
+                maxLength={400}
+                value={orderNotes}
+                onChange={(e) => setOrderNotes(e.target.value)}
+                placeholder="Observações do pedido..."
+                className={inputClass}
+              />
+            </div>
+          )}
+
+          <div className="border-t border-slate-200 pt-3 space-y-1.5 text-sm">
+            <div className="flex justify-between text-xs text-slate-500">
+              <span>Valor líquido</span>
+              <span className="font-mono text-slate-900 font-semibold tabular-nums">
+                {formatBRL(netTotalNum)}
               </span>
             </div>
-            <div className="flex justify-between text-slate-400">
-              <span>Sinal pago hoje</span>
-              <span className="font-mono font-medium text-emerald-400 tabular-nums">
+            <div className="flex justify-between text-xs text-slate-500">
+              <span>Entrada</span>
+              <span className="font-mono text-emerald-700 font-semibold tabular-nums">
                 {formatBRL(depositNum)}
               </span>
             </div>
-            <div className="flex justify-between text-base font-bold text-white pt-1 border-t border-white/10">
-              <span>Falta pagar na entrega</span>
-              <span className="font-mono text-[#FFD000] tabular-nums">
+            <div className="flex justify-between font-semibold text-[#090B0E]">
+              <span>Saldo na entrega</span>
+              <span className="font-mono text-amber-700 tabular-nums">
                 {formatBRL(balanceNum)}
               </span>
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2 pt-1">
             <button
               type="submit"
               disabled={saving}
               onClick={() => {
                 sendToPOSAfterSaveRef.current = false;
               }}
-              className="w-full py-3 tech-btn-gold disabled:opacity-60 text-[#090B0E] text-sm font-semibold rounded-lg transition-all cursor-pointer"
+              className="w-full py-2.5 tech-btn-gold disabled:opacity-60 text-sm font-semibold rounded-lg transition-all cursor-pointer"
             >
-              {saving ? 'Salvando...' : 'Salvar Pedido (O.S.)'}
+              {saving ? 'Salvando...' : status === 'orcamento' ? 'Salvar Orçamento / OS' : 'Salvar Pedido (OS)'}
             </button>
             {onSendCreatedToPOS && (
               <button
@@ -1561,18 +1643,11 @@ export const NewOrderWorkbench: React.FC<Props> = ({
                 onClick={() => {
                   sendToPOSAfterSaveRef.current = true;
                 }}
-                className="w-full py-2.5 bg-[#FFD000]/15 border border-[#FFD000]/45 hover:bg-[#FFD000]/25 text-[#FFD000] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                className="w-full py-2 bg-slate-50 border border-slate-200 hover:border-amber-500 text-slate-700 hover:text-[#090B0E] text-xs font-medium rounded-lg transition-colors cursor-pointer"
               >
                 Salvar e Receber no Caixa
               </button>
             )}
-            <button
-              type="button"
-              onClick={onCancel}
-              className="w-full py-2 bg-transparent hover:bg-white/[0.05] text-slate-400 hover:text-white text-xs font-medium rounded-lg transition-colors cursor-pointer"
-            >
-              {isHomeView ? 'Ver pedidos em andamento' : 'Cancelar'}
-            </button>
           </div>
         </aside>
       </div>

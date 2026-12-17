@@ -334,10 +334,10 @@ export const GoalsView: React.FC<Props> = ({
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">
+          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
             Metas de Vendas
           </h1>
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-500">
             Acompanhamento mensal em tempo real da ótica e distribuição por funcionário.
           </p>
         </div>
@@ -348,12 +348,12 @@ export const GoalsView: React.FC<Props> = ({
             value={monthKey}
             onChange={(e) => setMonthKey(e.target.value || currentMonthKey())}
             aria-label="Selecionar mês de referência das metas"
-            className="px-3 py-2 text-xs font-mono bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+            className="px-3 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
           />
           <button
             type="button"
             onClick={openConfigModal}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
           >
             <SlidersHorizontal className="w-4 h-4" />
             <span>Configurar metas</span>
@@ -364,23 +364,23 @@ export const GoalsView: React.FC<Props> = ({
       {/* Visão Geral das Metas */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="font-display text-base font-semibold text-white">
+          <h2 className="font-display text-base font-semibold text-[#090B0E]">
             Visão geral das metas ·{' '}
-            <span className="text-[#FFD000]">{formatMonthYearLabel(monthKey)}</span>
+            <span className="text-amber-700">{formatMonthYearLabel(monthKey)}</span>
           </h2>
-          <span className="text-xs font-mono text-slate-400 tabular-nums">
+          <span className="text-xs font-mono text-slate-500 tabular-nums">
             {monthSales.length} {monthSales.length === 1 ? 'venda contabilizada' : 'vendas contabilizadas'}
           </span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {/* Card 1: Status da Meta (Gauge Circular) */}
-          <div className="lg:col-span-5 tech-surface tech-reticle border border-white/10 rounded-xl p-6 flex flex-col justify-between gap-4">
+          <div className="lg:col-span-5 tech-surface tech-reticle border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-semibold text-white">
+              <h3 className="font-display text-sm font-semibold text-[#090B0E]">
                 Status da meta
               </h3>
-              <span className="font-mono text-xs text-slate-400 tabular-nums">
+              <span className="font-mono text-xs text-slate-500 tabular-nums">
                 Dia {elapsedDays}/{daysInMonth}
               </span>
             </div>
@@ -392,7 +392,7 @@ export const GoalsView: React.FC<Props> = ({
                   cy="96"
                   r={gaugeRadius}
                   fill="none"
-                  stroke="#161A22"
+                  stroke="#E2E8F0"
                   strokeWidth="12"
                 />
                 <circle
@@ -400,7 +400,7 @@ export const GoalsView: React.FC<Props> = ({
                   cy="96"
                   r={gaugeRadius - 12}
                   fill="none"
-                  stroke="rgba(255,208,0,0.18)"
+                  stroke="rgba(217,119,6,0.20)"
                   strokeWidth="1"
                   strokeDasharray="2 5"
                 />
@@ -420,21 +420,21 @@ export const GoalsView: React.FC<Props> = ({
                   cx={expectedMarkerX}
                   cy={expectedMarkerY}
                   r="4.5"
-                  fill="#090B0E"
-                  stroke="#CBD5E1"
+                  fill="#FFFFFF"
+                  stroke="#090B0E"
                   strokeWidth="2"
                 />
                 <defs>
                   <linearGradient id="goldGaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#FFE875" />
-                    <stop offset="100%" stopColor="#FFD000" />
+                    <stop offset="0%" stopColor="#FFD000" />
+                    <stop offset="100%" stopColor="#D97706" />
                   </linearGradient>
                 </defs>
                 <text
                   x="96"
                   y="82"
                   textAnchor="middle"
-                  className="fill-[#FFD000] font-mono font-bold"
+                  className="fill-amber-700 font-mono font-bold"
                   fontSize="28"
                 >
                   {reachedPct}%
@@ -443,7 +443,7 @@ export const GoalsView: React.FC<Props> = ({
                   x="96"
                   y="104"
                   textAnchor="middle"
-                  className="fill-white font-mono font-semibold"
+                  className="fill-[#090B0E] font-mono font-semibold"
                   fontSize="12"
                 >
                   {formatBRL(realizedTotal)}
@@ -452,7 +452,7 @@ export const GoalsView: React.FC<Props> = ({
                   x="96"
                   y="122"
                   textAnchor="middle"
-                  className="fill-slate-400 font-sans"
+                  className="fill-slate-500 font-sans"
                   fontSize="11"
                 >
                   de {formatBRL(storeTarget)}
@@ -460,12 +460,12 @@ export const GoalsView: React.FC<Props> = ({
               </svg>
             </div>
 
-            <div className="tech-inset border border-white/10 rounded-lg p-3.5 space-y-2 text-xs">
-              <p className="text-slate-200">
+            <div className="tech-inset border border-slate-200 rounded-lg p-3.5 space-y-2 text-xs">
+              <p className="text-slate-700">
                 {remainingToForecast > 0 ? (
                   <>
                     Ainda faltam{' '}
-                    <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                    <span className="font-mono font-semibold text-amber-700 tabular-nums">
                       {formatBRL(remainingToForecast)}
                     </span>{' '}
                     para alcançar a previsão até hoje.
@@ -473,43 +473,43 @@ export const GoalsView: React.FC<Props> = ({
                 ) : (
                   <>
                     Previsão do dia superada em{' '}
-                    <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                    <span className="font-mono font-semibold text-emerald-700 tabular-nums">
                       {formatBRL(Math.abs(remainingToForecast))}
                     </span>
                     .
                   </>
                 )}
               </p>
-              <p className="text-slate-400 font-mono tabular-nums">
+              <p className="text-slate-500 font-mono tabular-nums">
                 Acumulado previsto: {formatBRL(expectedAccumulated)} ({expectedPct}%)
               </p>
             </div>
           </div>
 
           {/* Card 2: Evolução Diária (Gráfico SVG Realizado vs Previsto) */}
-          <div className="lg:col-span-7 tech-surface border border-white/10 rounded-xl p-6 flex flex-col justify-between gap-4">
+          <div className="lg:col-span-7 tech-surface border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-display text-sm font-semibold text-white">
+                <h3 className="font-display text-sm font-semibold text-[#090B0E]">
                   Evolução — {formatMonthYearLabel(monthKey)}
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-500">
                   Comparativo diário acumulado entre faturamento realizado e meta prevista.
                 </p>
               </div>
               <div className="flex items-center gap-4 text-xs">
-                <span className="inline-flex items-center gap-1.5 text-slate-200">
-                  <span className="w-4 h-0.5 bg-[#FFD000] inline-block" />
+                <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                  <span className="w-4 h-0.5 bg-amber-600 inline-block" />
                   <span>Realizado</span>
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="inline-flex items-center gap-1.5 text-slate-500">
                   <span className="w-4 border-t border-dashed border-slate-400 inline-block" />
                   <span>Previsto</span>
                 </span>
               </div>
             </div>
 
-            <div className="tech-dot-matrix border border-white/10 rounded-lg p-3 overflow-x-auto">
+            <div className="tech-dot-matrix border border-slate-200 rounded-lg p-3 overflow-x-auto">
               <svg
                 viewBox={`0 0 ${chartW} ${chartH}`}
                 className="w-full min-w-[440px] h-56"
@@ -517,8 +517,8 @@ export const GoalsView: React.FC<Props> = ({
               >
                 <defs>
                   <linearGradient id="goldAreaFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="rgba(255, 208, 0, 0.34)" />
-                    <stop offset="100%" stopColor="rgba(255, 208, 0, 0.02)" />
+                    <stop offset="0%" stopColor="rgba(217, 119, 6, 0.24)" />
+                    <stop offset="100%" stopColor="rgba(217, 119, 6, 0.02)" />
                   </linearGradient>
                 </defs>
 
@@ -532,14 +532,14 @@ export const GoalsView: React.FC<Props> = ({
                         y1={y}
                         x2={chartW - padR}
                         y2={y}
-                        stroke="rgba(148,163,184,0.16)"
+                        stroke="rgba(148,163,184,0.32)"
                         strokeDasharray="3 3"
                       />
                       <text
                         x={padL - 8}
                         y={y + 4}
                         textAnchor="end"
-                        className="fill-slate-400 font-mono"
+                        className="fill-slate-500 font-mono"
                         fontSize="10"
                       >
                         {formatBRL(val)}
@@ -562,7 +562,7 @@ export const GoalsView: React.FC<Props> = ({
                 {realizedLinePoints && (
                   <polyline
                     fill="none"
-                    stroke="#FFD000"
+                    stroke="#D97706"
                     strokeWidth="2.5"
                     strokeLinejoin="round"
                     strokeLinecap="round"
@@ -589,7 +589,7 @@ export const GoalsView: React.FC<Props> = ({
                       y1={padT}
                       x2={xForDay(activePoint.day)}
                       y2={padT + plotH}
-                      stroke="rgba(255,208,0,0.45)"
+                      stroke="rgba(217,119,6,0.45)"
                       strokeDasharray="2 2"
                     />
                     {activePoint.realized !== null && (
@@ -597,8 +597,8 @@ export const GoalsView: React.FC<Props> = ({
                         cx={xForDay(activePoint.day)}
                         cy={yForVal(activePoint.realized)}
                         r="4.5"
-                        fill="#FFE875"
-                        stroke="#090B0E"
+                        fill="#D97706"
+                        stroke="#FFFFFF"
                         strokeWidth="2"
                       />
                     )}
@@ -611,7 +611,7 @@ export const GoalsView: React.FC<Props> = ({
                     x={xForDay(d)}
                     y={chartH - 8}
                     textAnchor="middle"
-                    className="fill-slate-400 font-mono"
+                    className="fill-slate-500 font-mono"
                     fontSize="10"
                   >
                     {d}
@@ -621,16 +621,16 @@ export const GoalsView: React.FC<Props> = ({
             </div>
 
             {activePoint && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs tech-inset border border-white/10 rounded-lg px-3.5 py-2">
-                <span className="font-mono text-slate-300 tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs tech-inset border border-slate-200 rounded-lg px-3.5 py-2">
+                <span className="font-mono text-slate-700 font-medium tabular-nums">
                   Dia {String(activePoint.day).padStart(2, '0')}
                 </span>
                 <div className="flex items-center gap-4 font-mono tabular-nums">
-                  <span className="text-[#FFD000]">
+                  <span className="text-amber-700 font-semibold">
                     Realizado:{' '}
                     {activePoint.realized !== null ? formatBRL(activePoint.realized) : '—'}
                   </span>
-                  <span className="text-slate-400">
+                  <span className="text-slate-500">
                     Previsto: {formatBRL(activePoint.expected)}
                   </span>
                 </div>
@@ -644,22 +644,22 @@ export const GoalsView: React.FC<Props> = ({
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#FFD000]" />
-            <h2 className="font-display text-base font-semibold text-white">
+            <Users className="w-4 h-4 text-amber-600" />
+            <h2 className="font-display text-base font-semibold text-[#090B0E]">
               Detalhe dos funcionários
             </h2>
           </div>
           <button
             type="button"
             onClick={openConfigModal}
-            className="text-xs font-medium text-[#FFD000] hover:text-[#FFE45E] cursor-pointer"
+            className="text-xs font-medium text-amber-700 hover:text-amber-800 cursor-pointer"
           >
             Ajustar distribuição
           </button>
         </div>
 
         {staffCards.length === 0 ? (
-          <div className="tech-surface border border-white/10 rounded-xl p-8 text-center text-sm text-slate-400">
+          <div className="tech-surface border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
             Nenhum colaborador ativo encontrado para esta unidade.
           </div>
         ) : (
@@ -669,40 +669,40 @@ export const GoalsView: React.FC<Props> = ({
               return (
                 <div
                   key={card.member.id}
-                  className="tech-surface border border-white/10 rounded-xl p-5 space-y-3 ideal-card-pop"
+                  className="tech-surface border border-slate-200 rounded-xl p-5 space-y-3 ideal-card-pop"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="font-display text-sm font-semibold text-white">
+                      <p className="font-display text-sm font-semibold text-[#090B0E]">
                         {card.member.name}
                       </p>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-slate-500">
                         {ROLE_LABELS[card.member.role]} ·{' '}
                         {card.participating ? 'Participa da meta' : 'Não participa'}
                       </p>
                     </div>
-                    <span className="font-mono text-xs font-bold text-[#FFD000] tabular-nums">
+                    <span className="font-mono text-xs font-bold text-amber-700 tabular-nums">
                       {card.pct}%
                     </span>
                   </div>
 
-                  <div className="text-xs text-slate-300 font-mono tabular-nums">
+                  <div className="text-xs text-slate-600 font-mono tabular-nums">
                     Vendeu{' '}
-                    <span className="font-semibold text-white">{formatBRL(card.sold)}</span>{' '}
+                    <span className="font-semibold text-slate-900">{formatBRL(card.sold)}</span>{' '}
                     de{' '}
-                    <span className="text-[#FFD000]">{formatBRL(card.target)}</span>
+                    <span className="text-amber-700 font-medium">{formatBRL(card.target)}</span>
                   </div>
 
-                  <div className="h-2.5 tech-inset border border-white/10 rounded-sm overflow-hidden">
+                  <div className="h-2.5 bg-slate-100 border border-slate-200 rounded-full overflow-hidden">
                     <div
-                      className={`h-full tech-bar-pattern transition-all ${
+                      className={`h-full transition-all rounded-full ${
                         card.pct >= 100 ? 'bg-emerald-500' : 'bg-[#FFD000]'
                       }`}
                       style={{ width: `${barWidth}%` }}
                     />
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums pt-1 border-t border-white/10">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums pt-1 border-t border-slate-200">
                     <span>{card.salesCount} vendas no mês</span>
                     <span>
                       Falta{' '}
@@ -718,20 +718,20 @@ export const GoalsView: React.FC<Props> = ({
 
       {/* Slide-Over / Modal Configurar Metas */}
       {showConfigDrawer && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end">
-          <div className="w-full max-w-md h-full tech-surface border-l border-white/15 p-6 flex flex-col justify-between overflow-y-auto shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex justify-end">
+          <div className="w-full max-w-md h-full tech-surface border-l border-slate-200 p-6 flex flex-col justify-between overflow-y-auto shadow-2xl ideal-pop">
             <form onSubmit={handleSaveGoals} className="space-y-6 flex-1 flex flex-col">
-              <div className="flex items-center justify-between border-b border-white/10 pb-4">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-4">
                 <div className="flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-[#FFD000]" />
-                  <h3 className="font-display text-lg font-bold text-white">
+                  <TrendingUp className="w-4 h-4 text-amber-600" />
+                  <h3 className="font-display text-lg font-bold text-[#090B0E]">
                     Configurar metas
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowConfigDrawer(false)}
-                  className="text-slate-400 hover:text-white cursor-pointer"
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -739,11 +739,11 @@ export const GoalsView: React.FC<Props> = ({
 
               <div className="space-y-4 flex-1">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
                     Meta mensal da loja ({formatMonthYearLabel(monthKey)})
                   </label>
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-slate-400">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-slate-500">
                       R$
                     </span>
                     <input
@@ -759,12 +759,12 @@ export const GoalsView: React.FC<Props> = ({
                           recomputeEqualSplit(val, cfgSplitEqually, prev)
                         );
                       }}
-                      className="w-full pl-9 pr-3 py-2.5 text-sm font-mono bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
                     />
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2.5 text-xs text-slate-200 cursor-pointer select-none">
+                <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={cfgSplitEqually}
@@ -775,13 +775,13 @@ export const GoalsView: React.FC<Props> = ({
                         recomputeEqualSplit(cfgStoreTarget, nextSplit, prev)
                       );
                     }}
-                    className="rounded border-white/20 bg-[#0B0D11] accent-[#FFD000]"
+                    className="rounded border-slate-300 bg-white accent-amber-500"
                   />
                   <span>Dividir meta igualmente entre funcionários</span>
                 </label>
 
                 <div className="space-y-2.5 pt-2">
-                  <p className="text-xs font-medium text-slate-300">
+                  <p className="text-xs font-medium text-slate-700">
                     Funcionários que participam da meta:
                   </p>
 
@@ -793,7 +793,7 @@ export const GoalsView: React.FC<Props> = ({
                     return (
                       <div
                         key={member.id}
-                        className="tech-inset border border-white/10 rounded-lg p-3 flex items-center justify-between gap-3"
+                        className="tech-inset border border-slate-200 rounded-lg p-3 flex items-center justify-between gap-3"
                       >
                         <button
                           type="button"
@@ -812,26 +812,26 @@ export const GoalsView: React.FC<Props> = ({
                           className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
                         >
                           {entry.participating ? (
-                            <CheckSquare className="w-4 h-4 text-[#FFD000] shrink-0" />
+                            <CheckSquare className="w-4 h-4 text-amber-600 shrink-0" />
                           ) : (
-                            <Square className="w-4 h-4 text-slate-600 shrink-0" />
+                            <Square className="w-4 h-4 text-slate-400 shrink-0" />
                           )}
                           <div className="min-w-0">
                             <p
                               className={`text-sm font-medium truncate ${
-                                entry.participating ? 'text-white' : 'text-slate-500'
+                                entry.participating ? 'text-slate-900' : 'text-slate-400'
                               }`}
                             >
                               {member.name}
                             </p>
-                            <p className="text-[11px] text-slate-400">
+                            <p className="text-[11px] text-slate-500">
                               {ROLE_LABELS[member.role]}
                             </p>
                           </div>
                         </button>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-xs font-mono text-slate-400">R$</span>
+                          <span className="text-xs font-mono text-slate-500">R$</span>
                           <input
                             type="number"
                             min="0"
@@ -848,7 +848,7 @@ export const GoalsView: React.FC<Props> = ({
                                 },
                               }));
                             }}
-                            className="w-24 px-2 py-1.5 text-right font-mono text-xs bg-[#0B0D11] border border-white/15 text-white rounded disabled:opacity-60 focus:outline-none focus:border-[#FFD000]"
+                            className="w-24 px-2 py-1.5 text-right font-mono text-xs bg-white border border-slate-300 text-slate-900 rounded disabled:opacity-60 focus:outline-none focus:border-amber-500"
                           />
                         </div>
                       </div>
@@ -857,18 +857,18 @@ export const GoalsView: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-white/10">
+              <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setShowConfigDrawer(false)}
-                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
+                  className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
                 >
                   {saving ? 'Salvando...' : 'Salvar alterações'}
                 </button>

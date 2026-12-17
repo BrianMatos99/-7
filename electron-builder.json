@@ -7,7 +7,8 @@
   },
   "files": [
     "dist/**/*",
-    "electron/main.cjs",
+    "electron/**/*",
+    "firebase-applet-config.json",
     "package.json"
   ],
   "extraMetadata": {

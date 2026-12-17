@@ -223,6 +223,7 @@ service cloud.firestore {
           'sellerName', 'assemblerName', 'frameDescription', 'frameProductId',
           'lensDescription', 'treatments', 'assemblyType', 'labName',
           'labOrderCode', 'dueDate', 'status', 'totalAmount', 'depositAmount',
+          'paymentMethod', 'installmentsCount',
           'paymentRecorded', 'paidSaleId', 'stockDeducted', 'commissionRecorded',
           'whatsappNotified', 'notes', 'createdAt', 'updatedAt'
         ])
@@ -248,6 +249,8 @@ service cloud.firestore {
         && data.status in ['orcamento', 'aprovado', 'laboratorio', 'lente_chegou', 'montagem', 'pronto', 'entregue', 'cancelado']
         && data.totalAmount is number && data.totalAmount >= 0
         && data.depositAmount is number && data.depositAmount >= 0
+        && (!('paymentMethod' in data) || data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio', 'link_pagamento', 'transferencia', 'boleto'])
+        && (!('installmentsCount' in data) || (data.installmentsCount is number && data.installmentsCount >= 1 && data.installmentsCount <= 36))
         && (!('paymentRecorded' in data) || data.paymentRecorded is bool)
         && isOptStr(data, 'paidSaleId', 128)
         && (!('stockDeducted' in data) || data.stockDeducted is bool)
@@ -309,7 +312,7 @@ service cloud.firestore {
         && isOptStr(data, 'sellerName', 80)
         && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100
         && data.commissionAmount is number && data.commissionAmount >= 0
-        && data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio']
+        && data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio', 'link_pagamento', 'transferencia', 'boleto']
         && data.installmentsCount is number && data.installmentsCount >= 1 && data.installmentsCount <= 36
         && data.totalAmount is number && data.totalAmount >= 0
         && data.discountAmount is number && data.discountAmount >= 0
@@ -646,7 +649,8 @@ service cloud.firestore {
                   'storeId', 'prescriptionId', 'prescriptionSummary', 'sellerId', 'sellerName',
                   'assemblerName', 'frameDescription', 'frameProductId', 'lensDescription',
                   'treatments', 'assemblyType', 'labName', 'labOrderCode', 'dueDate',
-                  'status', 'totalAmount', 'depositAmount', 'whatsappNotified', 'notes', 'updatedAt'
+                  'status', 'totalAmount', 'depositAmount', 'paymentMethod', 'installmentsCount',
+                  'whatsappNotified', 'notes', 'updatedAt'
                 ])
               )
             )

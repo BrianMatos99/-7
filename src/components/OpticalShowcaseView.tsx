@@ -1,0 +1,513 @@
+import React, { useState } from 'react';
+import { Eye, Glasses, Ruler, SlidersHorizontal, ArrowRight } from 'lucide-react';
+
+interface Props {
+  onStartOrder: () => void;
+}
+
+type DemoTab = 'tratamentos' | 'grau' | 'centragem';
+type TreatmentKey = 'comum' | 'antirreflexo' | 'filtro_azul' | 'fotossensivel' | 'alto_indice';
+type VisionErrorKey = 'normal' | 'miopia' | 'astigmatismo' | 'presbiopia';
+
+const STREET_SCENE_IMG = '/src/assets/images/lens_demo_street_1797495022094.jpg';
+
+const TREATMENTS: Record<
+  TreatmentKey,
+  {
+    name: string;
+    subtitle: string;
+    benefit: string;
+    overlayClass: string;
+    filterStyle: string;
+  }
+> = {
+  comum: {
+    name: 'Lente Comum',
+    subtitle: 'Sem tratamento antirreflexo',
+    benefit: 'Apresenta reflexos de luz branca, faróis e telas no campo visual.',
+    overlayClass: 'bg-white/25',
+    filterStyle: 'contrast(0.92) brightness(1.06)',
+  },
+  antirreflexo: {
+    name: 'Antirreflexo HD',
+    subtitle: 'Transparência e direção noturna',
+    benefit: 'Elimina reflexos incômodos de faróis, letreiros e iluminação interna.',
+    overlayClass: 'bg-transparent',
+    filterStyle: 'contrast(1.12) saturate(1.06) brightness(1.02)',
+  },
+  filtro_azul: {
+    name: 'Filtro Luz Azul',
+    subtitle: 'Conforto em telas e celulares',
+    benefit: 'Suaviza a emissão azul de monitores e LED, reduzindo fadiga ocular.',
+    overlayClass: 'bg-amber-100/20',
+    filterStyle: 'sepia(0.14) contrast(1.04) brightness(0.99)',
+  },
+  fotossensivel: {
+    name: 'Fotossensível',
+    subtitle: 'Escurece automaticamente ao sol',
+    benefit: 'Proteção 100% UV com conforto solar externo e clareza em ambientes internos.',
+    overlayClass: 'bg-slate-900/38',
+    filterStyle: 'contrast(1.08) brightness(0.76) saturate(0.94)',
+  },
+  alto_indice: {
+    name: 'Alto Índice (1.67)',
+    subtitle: 'Lentes mais finas e leves',
+    benefit: 'Reduz em até 35% a espessura das bordas para graus médios e altos.',
+    overlayClass: 'bg-amber-50/10',
+    filterStyle: 'contrast(1.1) saturate(1.05)',
+  },
+};
+
+const VISION_SIMULATIONS: Record<
+  VisionErrorKey,
+  { label: string; description: string }
+> = {
+  normal: {
+    label: 'Visão Corrigida (20/20)',
+    description: 'Foco nítido para longe, perto e placas de trânsito.',
+  },
+  miopia: {
+    label: 'Miopia (Dificuldade p/ longe)',
+    description: 'Objetos distantes ficam embaçados enquanto a leitura de perto segue nítida.',
+  },
+  astigmatismo: {
+    label: 'Astigmatismo (Distorção)',
+    description: 'Contornos e letreiros sofrem arrasto direcional e perda de definição.',
+  },
+  presbiopia: {
+    label: 'Presbiopia (Vista cansada p/ perto)',
+    description: 'Dificuldade para focar letras pequenas e celulares a curta distância.',
+  },
+};
+
+export const OpticalShowcaseView: React.FC<Props> = ({ onStartOrder }) => {
+  const [activeTab, setActiveTab] = useState<DemoTab>('tratamentos');
+  const [treatment, setTreatment] = useState<TreatmentKey>('antirreflexo');
+  const [splitPos, setSplitPos] = useState(55);
+  const [visionMode, setVisionMode] = useState<VisionErrorKey>('miopia');
+  const [diopterLevel, setDiopterLevel] = useState(2);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  // Centragem rápida
+  const [dnpOd, setDnpOd] = useState(31.5);
+  const [dnpOe, setDnpOe] = useState(31.5);
+  const [alturaCentro, setAlturaCentro] = useState(18);
+  const [ponte, setPonte] = useState(18);
+
+  const selectedTreatment = TREATMENTS[treatment];
+
+  const getBlurStyle = (): React.CSSProperties => {
+    if (visionMode === 'normal') return {};
+    if (visionMode === 'miopia') {
+      return { filter: `blur(${(diopterLevel * 1.15).toFixed(1)}px)` };
+    }
+    if (visionMode === 'astigmatismo') {
+      return {
+        filter: `blur(${(diopterLevel * 0.7).toFixed(1)}px) drop-shadow(${(
+          diopterLevel * 2
+        ).toFixed(0)}px 1px 1px rgba(15,23,42,0.45))`,
+      };
+    }
+    return {};
+  };
+
+  return (
+    <div className="space-y-5 ideal-pop">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="font-display text-lg sm:text-xl font-bold uppercase tracking-wide text-[#090B0E]">
+            Demonstrador de Lentes &amp; Centragem
+          </h1>
+          <p className="text-sm text-slate-500">
+            Mostre ao cliente o efeito dos tratamentos, graus e medidas pupilares no balcão.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg w-fit">
+          {[
+            { id: 'tratamentos', label: 'Tratamentos', icon: Glasses },
+            { id: 'grau', label: 'Simulador de Grau', icon: Eye },
+            { id: 'centragem', label: 'Centragem (DNP)', icon: Ruler },
+          ].map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id as DemoTab)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                  activeTab === t.id
+                    ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 1. Demonstrador Comparativo de Tratamentos */}
+      {activeTab === 'tratamentos' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#090B0E]">
+              Escolha o tratamento
+            </p>
+            {(Object.keys(TREATMENTS) as TreatmentKey[]).map((key) => {
+              const item = TREATMENTS[key];
+              const active = treatment === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTreatment(key)}
+                  className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-50/70 border-amber-500 text-[#090B0E]'
+                      : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <p className="text-sm font-semibold">{item.name}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">{item.subtitle}</p>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={onStartOrder}
+              className="w-full mt-2 inline-flex items-center justify-center gap-2 py-2.5 tech-btn-gold text-xs font-semibold rounded-lg cursor-pointer"
+            >
+              <span>Incluir em Nova O.S.</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-[#090B0E]">
+                  Comparação visual: Lente Comum vs. {selectedTreatment.name}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">{selectedTreatment.benefit}</p>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-amber-600" />
+                <input
+                  type="range"
+                  min={10}
+                  max={90}
+                  value={splitPos}
+                  onChange={(e) => setSplitPos(Number(e.target.value))}
+                  aria-label="Divisor de comparação visual"
+                  className="w-28 accent-amber-500"
+                />
+              </div>
+            </div>
+
+            <div className="relative h-72 sm:h-96 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 select-none">
+              {/* Lado direito: Tratamento selecionado */}
+              {!imgFailed ? (
+                <img
+                  src={STREET_SCENE_IMG}
+                  alt="Cenário urbano com tratamento óptico aplicado"
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  style={{ filter: selectedTreatment.filterStyle }}
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-slate-500 text-sm">
+                  Demonstração Óptica Interativa
+                </div>
+              )}
+              <div className={`absolute inset-0 ${selectedTreatment.overlayClass} pointer-events-none`} />
+
+              {/* Lado esquerdo: Sem tratamento (com reflexo) */}
+              <div
+                className="absolute inset-y-0 left-0 overflow-hidden"
+                style={{ width: `${splitPos}%` }}
+              >
+                {!imgFailed && (
+                  <img
+                    src={STREET_SCENE_IMG}
+                    alt="Visão com lente comum sem tratamento"
+                    referrerPolicy="no-referrer"
+                    style={{
+                      filter: 'contrast(0.88) brightness(1.1)',
+                      width: '100vw',
+                      maxWidth: 'none',
+                    }}
+                    className="h-full object-cover"
+                  />
+                )}
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'linear-gradient(125deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0.08) 45%, rgba(255,255,255,0.38) 78%, rgba(255,255,255,0.05) 100%)',
+                  }}
+                />
+              </div>
+
+              {/* Linha divisória */}
+              <div
+                className="absolute inset-y-0 w-0.5 bg-white shadow-md pointer-events-none"
+                style={{ left: `${splitPos}%` }}
+              />
+
+              <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-semibold bg-slate-900/80 text-white rounded-md">
+                Sem tratamento (Reflexo)
+              </span>
+              <span className="absolute top-3 right-3 px-2.5 py-1 text-[11px] font-semibold bg-[#090B0E] text-[#FFD000] rounded-md">
+                {selectedTreatment.name}
+              </span>
+            </div>
+
+            {treatment === 'alto_indice' && (
+              <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-800">Lente 1.56 Padrão (-4,00)</p>
+                    <p className="text-[11px] text-slate-500">Borda mais espessa e pesada</p>
+                  </div>
+                  <div className="w-16 h-6 rounded-sm bg-slate-200 border border-slate-400" />
+                </div>
+                <div className="p-3.5 rounded-lg bg-amber-50/70 border border-amber-200 flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-[#090B0E]">Lente 1.67 Alto Índice</p>
+                    <p className="text-[11px] text-slate-600">Perfil até 35% mais fino</p>
+                  </div>
+                  <div className="w-16 h-3 rounded-sm bg-amber-200 border border-amber-500" />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. Simulador de Grau */}
+      {activeTab === 'grau' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {(Object.keys(VISION_SIMULATIONS) as VisionErrorKey[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setVisionMode(key)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
+                    visionMode === key
+                      ? 'bg-[#090B0E] border-[#090B0E] text-[#FFD000] font-semibold'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {VISION_SIMULATIONS[key].label}
+                </button>
+              ))}
+            </div>
+
+            {visionMode !== 'normal' && (
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Intensidade:</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={4}
+                  step={0.5}
+                  value={diopterLevel}
+                  onChange={(e) => setDiopterLevel(Number(e.target.value))}
+                  className="w-28 accent-amber-500"
+                />
+                <span className="font-mono font-semibold text-[#090B0E] tabular-nums">
+                  {diopterLevel.toFixed(2).replace('.', ',')} D
+                </span>
+              </div>
+            )}
+          </div>
+
+          <p className="text-xs text-slate-500">{VISION_SIMULATIONS[visionMode].description}</p>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-8 relative h-72 rounded-xl overflow-hidden border border-slate-200">
+              {!imgFailed && (
+                <img
+                  src={STREET_SCENE_IMG}
+                  alt="Simulação visual de nitidez para longe"
+                  referrerPolicy="no-referrer"
+                  style={getBlurStyle()}
+                  className="w-full h-full object-cover transition-all duration-200"
+                />
+              )}
+              <span className="absolute bottom-3 left-3 px-2.5 py-1 text-[11px] font-semibold bg-slate-900/80 text-white rounded-md">
+                Visão de Longe
+              </span>
+            </div>
+
+            <div className="md:col-span-4 rounded-xl border border-slate-200 bg-slate-50 p-5 flex flex-col justify-between">
+              <div className="space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-700">
+                  Teste de Leitura (Perto)
+                </p>
+                <div
+                  className="space-y-2 transition-all duration-200"
+                  style={
+                    visionMode === 'presbiopia'
+                      ? { filter: `blur(${(diopterLevel * 0.95).toFixed(1)}px)` }
+                      : {}
+                  }
+                >
+                  <p className="text-lg font-bold text-slate-900">E F P T O Z</p>
+                  <p className="text-sm text-slate-700">
+                    Bula e mensagens no celular a 35 cm de distância ficam nítidas com a adição correta.
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Texto fino 10pt para conferência de leitura de perto e multifocal.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onStartOrder}
+                className="w-full mt-4 py-2 tech-btn-gold text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Lançar Receita e Pedido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Centragem Digital (DNP / Altura) */}
+      {activeTab === 'centragem' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <h2 className="text-sm font-bold text-[#090B0E]">Medidas Pupilares</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">DNP OD (mm)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={22}
+                  max={42}
+                  value={dnpOd}
+                  onChange={(e) => setDnpOd(Number(e.target.value) || 31.5)}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">DNP OE (mm)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={22}
+                  max={42}
+                  value={dnpOe}
+                  onChange={(e) => setDnpOe(Number(e.target.value) || 31.5)}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Altura Óptica (mm)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={10}
+                  max={35}
+                  value={alturaCentro}
+                  onChange={(e) => setAlturaCentro(Number(e.target.value) || 18)}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Ponte (mm)</label>
+                <input
+                  type="number"
+                  step="1"
+                  min={12}
+                  max={24}
+                  value={ponte}
+                  onChange={(e) => setPonte(Number(e.target.value) || 18)}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+              <span className="text-slate-600">DP Binocular Total</span>
+              <span className="font-mono text-base font-bold text-amber-700 tabular-nums">
+                {(dnpOd + dnpOe).toFixed(1).replace('.', ',')} mm
+              </span>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#090B0E]">Mapa de Centragem</h2>
+            <svg viewBox="0 0 420 180" className="w-full bg-slate-50 border border-slate-200 rounded-lg">
+              {/* Linha nasal central */}
+              <line x1="210" y1="12" x2="210" y2="168" stroke="#94A3B8" strokeDasharray="4 4" />
+              {/* Aros OD e OE */}
+              <rect
+                x={210 - ponte * 1.5 - 120}
+                y="42"
+                width="120"
+                height="86"
+                rx="22"
+                fill="#FFFFFF"
+                stroke="#090B0E"
+                strokeWidth="2.5"
+              />
+              <rect
+                x={210 + ponte * 1.5}
+                y="42"
+                width="120"
+                height="86"
+                rx="22"
+                fill="#FFFFFF"
+                stroke="#090B0E"
+                strokeWidth="2.5"
+              />
+              {/* Ponte */}
+              <path
+                d={`M ${210 - ponte * 1.5} 75 Q 210 66 ${210 + ponte * 1.5} 75`}
+                fill="none"
+                stroke="#090B0E"
+                strokeWidth="2.5"
+              />
+              {/* Cruz pupilar OD */}
+              <circle cx={210 - dnpOd * 2.2} cy={128 - alturaCentro * 2} r="5" fill="#D97706" />
+              <line
+                x1={210 - dnpOd * 2.2 - 12}
+                y1={128 - alturaCentro * 2}
+                x2={210 - dnpOd * 2.2 + 12}
+                y2={128 - alturaCentro * 2}
+                stroke="#D97706"
+                strokeWidth="1.2"
+              />
+              {/* Cruz pupilar OE */}
+              <circle cx={210 + dnpOe * 2.2} cy={128 - alturaCentro * 2} r="5" fill="#D97706" />
+              <line
+                x1={210 + dnpOe * 2.2 - 12}
+                y1={128 - alturaCentro * 2}
+                x2={210 + dnpOe * 2.2 + 12}
+                y2={128 - alturaCentro * 2}
+                stroke="#D97706"
+                strokeWidth="1.2"
+              />
+              <text x="120" y="156" textAnchor="middle" fontSize="11" className="fill-slate-600 font-mono">
+                OD {dnpOd} mm · Alt {alturaCentro} mm
+              </text>
+              <text x="300" y="156" textAnchor="middle" fontSize="11" className="fill-slate-600 font-mono">
+                OE {dnpOe} mm · Alt {alturaCentro} mm
+              </text>
+            </svg>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

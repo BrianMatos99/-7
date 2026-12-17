@@ -10,6 +10,11 @@ import {
   UserPlus,
   Check,
   Copy,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
+  Paperclip,
+  ExternalLink,
 } from 'lucide-react';
 import {
   doc,
@@ -20,8 +25,9 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useToast } from '../lib/toast';
+import { customerSchema, prescriptionSchema } from '../lib/validation';
 import { OpticalRxDiagram } from './OpticalRxDiagram';
-import { RxEyeCard, RxEyeValues } from './RxStepperFields';
+import { RxCompactGrid, RxEyeValues } from './RxStepperFields';
 import { CustomerDossierPanel } from './CustomerDossierPanel';
 import {
   Customer,
@@ -99,6 +105,8 @@ export const CustomersView: React.FC<Props> = ({
   const [cAddress, setCAddress] = useState('');
   const [cConvenio, setCConvenio] = useState('');
   const [cStoreId, setCStoreId] = useState(defaultStoreId);
+  const [cAllergies, setCAllergies] = useState('');
+  const [cPreferences, setCPreferences] = useState('');
   const [cNotes, setCNotes] = useState('');
 
   // Form Receita
@@ -114,18 +122,35 @@ export const CustomersView: React.FC<Props> = ({
   const [odEixo, setOdEixo] = useState('');
   const [odAdd, setOdAdd] = useState('');
   const [odDnp, setOdDnp] = useState('');
+  const [odDnpPerto, setOdDnpPerto] = useState('');
   const [odAltura, setOdAltura] = useState('');
   const [oeEsf, setOeEsf] = useState('0,00');
   const [oeCil, setOeCil] = useState('0,00');
   const [oeEixo, setOeEixo] = useState('');
   const [oeAdd, setOeAdd] = useState('');
   const [oeDnp, setOeDnp] = useState('');
+  const [oeDnpPerto, setOeDnpPerto] = useState('');
   const [oeAltura, setOeAltura] = useState('');
   const [dpTotal, setDpTotal] = useState('');
   const [prisma, setPrisma] = useState('');
+  const [prismaBase, setPrismaBase] = useState('');
   const [medidaAro, setMedidaAro] = useState('');
   const [queixa, setQueixa] = useState('');
+  const [rxFileName, setRxFileName] = useState('');
+  const [rxFileUrl, setRxFileUrl] = useState('');
   const [rxNotes, setRxNotes] = useState('');
+  const [showRxExtras, setShowRxExtras] = useState(false);
+  const [expandedDiagramRxId, setExpandedDiagramRxId] = useState<string | null>(null);
+
+  const copyOdToOe = () => {
+    setOeEsf(odEsf);
+    setOeCil(odCil);
+    setOeEixo(odEixo);
+    setOeAdd(odAdd);
+    setOeDnp(odDnp);
+    setOeDnpPerto(odDnpPerto);
+    setOeAltura(odAltura);
+  };
 
   const currentMonth = String(new Date().getMonth() + 1).padStart(2, '0');
 
@@ -192,6 +217,8 @@ export const CustomersView: React.FC<Props> = ({
     setCAddress('');
     setCConvenio('');
     setCStoreId(defaultStoreId);
+    setCAllergies('');
+    setCPreferences('');
     setCNotes('');
     setShowCustomerModal(true);
   };
@@ -207,6 +234,8 @@ export const CustomersView: React.FC<Props> = ({
     setCAddress(c.address || '');
     setCConvenio(c.convenio || '');
     setCStoreId(c.storeId);
+    setCAllergies(c.allergies || '');
+    setCPreferences(c.preferences || '');
     setCNotes(c.notes || '');
     setShowCustomerModal(true);
   };
@@ -214,16 +243,17 @@ export const CustomersView: React.FC<Props> = ({
   const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saveLockRef.current) return;
-    if (!cName.trim()) {
-      notify('Informe o nome completo do cliente.', 'error');
-      return;
-    }
-    if (!isValidWhatsAppPhone(cPhone)) {
-      notify('Informe um WhatsApp válido com DDD (mínimo 10 dígitos).', 'error');
-      return;
-    }
-    if (!cBirth.trim()) {
-      notify('A data de nascimento é obrigatória (usada no alerta de aniversário).', 'error');
+    const parsed = customerSchema.safeParse({
+      name: cName,
+      phone: cPhone,
+      birthDate: cBirth,
+      cpf: cCpf,
+      address: cAddress,
+      allergies: cAllergies,
+      preferences: cPreferences,
+    });
+    if (!parsed.success) {
+      notify(parsed.error.issues[0]?.message || 'Verifique os dados do cliente.', 'error');
       return;
     }
     saveLockRef.current = true;
@@ -240,6 +270,8 @@ export const CustomersView: React.FC<Props> = ({
           address: cAddress.trim().slice(0, FIELD_LIMITS.address),
           convenio: cConvenio.trim().slice(0, 60),
           storeId: cStoreId,
+          allergies: cAllergies.trim().slice(0, 200),
+          preferences: cPreferences.trim().slice(0, 200),
           notes: cNotes.trim().slice(0, FIELD_LIMITS.notes),
           updatedAt: serverTimestamp(),
         });
@@ -256,6 +288,8 @@ export const CustomersView: React.FC<Props> = ({
           address: cAddress.trim().slice(0, FIELD_LIMITS.address),
           convenio: cConvenio.trim().slice(0, 60),
           storeId: cStoreId,
+          allergies: cAllergies.trim().slice(0, 200),
+          preferences: cPreferences.trim().slice(0, 200),
           notes: cNotes.trim().slice(0, FIELD_LIMITS.notes),
           lastExamDate: '',
           createdAt: serverTimestamp(),
@@ -276,6 +310,19 @@ export const CustomersView: React.FC<Props> = ({
   const handleSavePrescription = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCustomer || saveLockRef.current) return;
+    const parsedRx = prescriptionSchema.safeParse({
+      examDate: rxExamDate,
+      odEsf: odEsf.trim() || '0,00',
+      odCil: odCil.trim() || '0,00',
+      odEixo,
+      oeEsf: oeEsf.trim() || '0,00',
+      oeCil: oeCil.trim() || '0,00',
+      oeEixo,
+    });
+    if (!parsedRx.success) {
+      notify(parsedRx.error.issues[0]?.message || 'Verifique os graus da receita.', 'error');
+      return;
+    }
     saveLockRef.current = true;
     setSaving(true);
     const rxId = makeSafeId('rx');
@@ -295,17 +342,22 @@ export const CustomersView: React.FC<Props> = ({
         odEixo: odEixo.trim().slice(0, 8),
         odAdd: odAdd.trim().slice(0, 12),
         odDnp: odDnp.trim().slice(0, 12),
+        odDnpPerto: odDnpPerto.trim().slice(0, 12),
         odAltura: odAltura.trim().slice(0, 12),
         oeEsf: oeEsf.trim().slice(0, 12) || '0,00',
         oeCil: oeCil.trim().slice(0, 12) || '0,00',
         oeEixo: oeEixo.trim().slice(0, 8),
         oeAdd: oeAdd.trim().slice(0, 12),
         oeDnp: oeDnp.trim().slice(0, 12),
+        oeDnpPerto: oeDnpPerto.trim().slice(0, 12),
         oeAltura: oeAltura.trim().slice(0, 12),
         dpTotal: dpTotal.trim().slice(0, 16),
         prisma: prisma.trim().slice(0, 24),
+        prismaBase: prismaBase.trim().slice(0, 24),
         medidaAro: medidaAro.trim().slice(0, 24),
         queixa: queixa.trim().slice(0, 160),
+        fileName: rxFileName.trim().slice(0, 120),
+        fileUrl: rxFileUrl.trim().slice(0, 300),
         notes: rxNotes.trim().slice(0, 400),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -413,26 +465,26 @@ export const CustomersView: React.FC<Props> = ({
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">
+          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
             Clientes e Receitas
           </h1>
-          <p className="text-sm text-slate-400">
-            Histórico de clientes, exames optométricos, receitas médicas e lembretes anuais.
+          <p className="text-sm text-slate-500">
+            Histórico de clientes, alergias/preferências, exames optométricos e lembretes de vencimento (12 meses).
           </p>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => setShowCsvModal(true)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-200 tech-surface border border-white/15 rounded-lg hover:bg-white/[0.06] cursor-pointer whitespace-nowrap ideal-pill-pop"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap ideal-pill-pop"
           >
-            <Upload className="w-4 h-4 text-[#FFD000]" />
+            <Upload className="w-4 h-4 text-amber-700" />
             <span>Importar CSV</span>
           </button>
           <button
             type="button"
             onClick={openNewCustomer}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
           >
             <UserPlus className="w-4 h-4" />
             <span>Novo Cliente</span>
@@ -449,15 +501,15 @@ export const CustomersView: React.FC<Props> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por nome, telefone ou CPF..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
+            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 tech-surface border border-white/10 rounded-lg w-fit overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg w-fit overflow-x-auto">
           {[
             { id: 'all', label: `Todos (${customers.length})` },
             { id: 'birthday', label: `Aniversariantes (${birthdayCount})` },
-            { id: 'renewal', label: `Revisão anual (${renewalCount})` },
+            { id: 'renewal', label: `Revisão 12m (${renewalCount})` },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -465,8 +517,8 @@ export const CustomersView: React.FC<Props> = ({
               onClick={() => setFilterMode(tab.id as typeof filterMode)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md ideal-pill-pop whitespace-nowrap shrink-0 cursor-pointer ${
                 filterMode === tab.id
-                  ? 'bg-[#FFD000]/15 text-[#FFD000] border border-[#FFD000]/45 font-semibold'
-                  : 'text-slate-400 hover:text-white border border-transparent'
+                  ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
               }`}
             >
               {tab.label}
@@ -478,16 +530,16 @@ export const CustomersView: React.FC<Props> = ({
       {/* Layout Principal: Lista + Ficha do Cliente */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Tabela de Clientes */}
-        <div className="lg:col-span-6 tech-surface border border-white/10 rounded-xl overflow-hidden">
+        <div className="lg:col-span-6 tech-surface border border-slate-200 rounded-xl overflow-hidden">
           {filteredCustomers.length === 0 ? (
             <div className="p-10 text-center space-y-3">
-              <p className="text-sm text-slate-400">
+              <p className="text-sm text-slate-500">
                 Nenhum cliente encontrado para este filtro.
               </p>
               <button
                 type="button"
                 onClick={openNewCustomer}
-                className="px-4 py-2 text-xs font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer"
               >
                 Cadastrar primeiro cliente
               </button>
@@ -495,14 +547,14 @@ export const CustomersView: React.FC<Props> = ({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="tech-thead border-b border-white/10 text-xs text-slate-400">
+                <thead className="tech-thead border-b border-slate-200 text-xs text-slate-500">
                   <tr>
-                    <th className="text-left font-medium px-4 py-2.5">Cliente</th>
-                    <th className="text-left font-medium px-4 py-2.5">WhatsApp</th>
-                    <th className="text-right font-medium px-4 py-2.5">Último exame</th>
+                    <th className="text-left font-semibold px-4 py-2.5">Cliente</th>
+                    <th className="text-left font-semibold px-4 py-2.5">WhatsApp</th>
+                    <th className="text-right font-semibold px-4 py-2.5">Último exame</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/10">
+                <tbody className="divide-y divide-slate-200">
                   {filteredCustomers.map((c) => {
                     const isSelected = c.id === selectedCustomer?.id;
                     const rxCount = prescriptions.filter((p) => p.customerId === c.id).length;
@@ -511,20 +563,20 @@ export const CustomersView: React.FC<Props> = ({
                         key={c.id}
                         onClick={() => setSelectedCustomerId(c.id)}
                         className={`cursor-pointer transition-colors ${
-                          isSelected ? 'bg-[#FFD000]/10' : 'hover:bg-white/[0.04]'
+                          isSelected ? 'bg-amber-50/80' : 'hover:bg-slate-50'
                         }`}
                       >
                         <td className="px-4 py-3">
-                          <p className="font-medium text-white">{c.name}</p>
-                          <p className="text-xs text-slate-400">
+                          <p className="font-semibold text-slate-900">{c.name}</p>
+                          <p className="text-xs text-slate-500">
                             {rxCount} {rxCount === 1 ? 'receita' : 'receitas'}
                             {c.convenio ? ` · ${c.convenio}` : ''}
                           </p>
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-300 tabular-nums">
+                        <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums">
                           {c.phone}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-400 tabular-nums">
+                        <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 tabular-nums">
                           {formatDateBR(c.lastExamDate)}
                         </td>
                       </tr>
@@ -537,25 +589,25 @@ export const CustomersView: React.FC<Props> = ({
         </div>
 
         {/* Painel de Detalhes + Receitas */}
-        <div className="lg:col-span-6 tech-surface tech-reticle border border-white/10 rounded-xl p-6 space-y-6">
+        <div className="lg:col-span-6 tech-surface tech-reticle border border-slate-200 rounded-xl p-6 space-y-6">
           {!selectedCustomer ? (
             <div className="py-12 text-center space-y-2">
-              <Eye className="w-8 h-8 text-[#FFD000]/75 mx-auto" />
-              <p className="text-sm font-medium text-white">
+              <Eye className="w-8 h-8 text-amber-600/80 mx-auto" />
+              <p className="text-sm font-semibold text-slate-900">
                 Selecione um cliente na lista
               </p>
-              <p className="text-xs text-slate-400">
-                Visualize receitas oftalmológicas, medidas de DNP/altura e envie lembretes via WhatsApp.
+              <p className="text-xs text-slate-500">
+                Visualize receitas oftalmológicas, alergias/preferências, medidas de DNP e envie lembretes via WhatsApp.
               </p>
             </div>
           ) : (
             <>
-              <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-white">
+                  <h2 className="font-display text-lg font-bold text-[#090B0E]">
                     {selectedCustomer.name}
                   </h2>
-                  <p className="text-xs text-slate-400 mt-1">
+                  <p className="text-xs text-slate-500 mt-1">
                     {selectedCustomer.phone}
                     {selectedCustomer.cpf ? ` · CPF ${selectedCustomer.cpf}` : ''}
                     {selectedCustomer.rg ? ` · RG ${selectedCustomer.rg}` : ''}
@@ -564,24 +616,38 @@ export const CustomersView: React.FC<Props> = ({
                       : ''}
                   </p>
                   {selectedCustomer.address && (
-                    <p className="text-xs text-slate-300 mt-1">{selectedCustomer.address}</p>
+                    <p className="text-xs text-slate-700 mt-1">{selectedCustomer.address}</p>
+                  )}
+                  {(selectedCustomer.allergies || selectedCustomer.preferences) && (
+                    <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
+                      {selectedCustomer.allergies && (
+                        <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-medium">
+                          Alergias: {selectedCustomer.allergies}
+                        </span>
+                      )}
+                      {selectedCustomer.preferences && (
+                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                          Pref.: {selectedCustomer.preferences}
+                        </span>
+                      )}
+                    </div>
                   )}
                   {selectedCustomer.notes && (
-                    <p className="text-xs text-slate-300 mt-1">{selectedCustomer.notes}</p>
+                    <p className="text-xs text-slate-700 mt-1">{selectedCustomer.notes}</p>
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => openEditCustomer(selectedCustomer)}
-                    className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
                   >
                     Editar
                   </button>
                   <button
                     type="button"
                     onClick={() => onCreateOrderFromPrescription(selectedCustomer, selectedCustomerRx[0])}
-                    className="px-3 py-1.5 text-xs font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
+                    className="px-3 py-1.5 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
                   >
                     Abrir OS
                   </button>
@@ -597,7 +663,7 @@ export const CustomersView: React.FC<Props> = ({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 rounded-lg hover:bg-emerald-500/25 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
                   <span>WhatsApp Revisão Anual</span>
@@ -610,12 +676,12 @@ export const CustomersView: React.FC<Props> = ({
                       buildCustomerMessage(selectedCustomer, 'renewal')
                     )
                   }
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   {copiedKey === 'renewal' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-3.5 h-3.5 text-slate-500" />
                   )}
                   <span>{copiedKey === 'renewal' ? 'Copiado' : 'Copiar texto'}</span>
                 </button>
@@ -626,9 +692,9 @@ export const CustomersView: React.FC<Props> = ({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors"
                 >
-                  <MessageCircle className="w-3.5 h-3.5 text-[#FFD000]" />
+                  <MessageCircle className="w-3.5 h-3.5 text-amber-700" />
                   <span>Feliz Aniversário</span>
                 </a>
               </div>
@@ -636,13 +702,13 @@ export const CustomersView: React.FC<Props> = ({
               {/* Receitas */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display text-sm font-semibold text-white">
+                  <h3 className="font-display text-sm font-semibold text-[#090B0E]">
                     Receitas e Exames ({selectedCustomerRx.length})
                   </h3>
                   <button
                     type="button"
                     onClick={() => setShowRxModal(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#FFD000] bg-[#FFD000]/12 border border-[#FFD000]/40 rounded-lg hover:bg-[#FFD000]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#090B0E] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap ideal-pill-pop"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Nova Receita / Exame</span>
@@ -650,138 +716,210 @@ export const CustomersView: React.FC<Props> = ({
                 </div>
 
                 {selectedCustomerRx.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-4 border border-dashed border-white/15 rounded-lg text-center">
+                  <p className="text-xs text-slate-500 py-4 border border-dashed border-slate-300 rounded-lg text-center">
                     Nenhuma receita registrada para este cliente.
                   </p>
                 ) : (
                   <div className="space-y-4">
-                    {selectedCustomerRx.map((rx) => (
-                      <div
-                        key={rx.id}
-                        className="tech-inset border border-white/10 rounded-lg p-4 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="text-slate-400">
-                            <span className="font-semibold text-white">
-                              {LENS_TYPE_LABELS[rx.lensType]}
+                    {selectedCustomerRx.map((rx) => {
+                      const isExpired = Boolean(rx.expiryDate && rx.expiryDate <= todayISO());
+                      return (
+                        <div
+                          key={rx.id}
+                          className={`tech-inset border rounded-lg p-4 space-y-3 ${
+                            isExpired ? 'border-rose-300 bg-rose-50/30' : 'border-slate-200'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="text-slate-600">
+                              <span className="font-semibold text-slate-900">
+                                {LENS_TYPE_LABELS[rx.lensType]}
+                              </span>
+                              {' · '}
+                              <span>
+                                {rx.origin === 'otica_optometrista'
+                                  ? 'Exame na Ótica'
+                                  : 'Receita Externa'}
+                              </span>
+                              {rx.professionalName ? ` · ${rx.professionalName}` : ''}
+                              {rx.professionalCrm ? ` (${rx.professionalCrm})` : ''}
+                            </div>
+                            <span className="font-mono text-slate-500 tabular-nums">
+                              {formatDateBR(rx.examDate)}
+                              {rx.expiryDate ? ` → Val. ${formatDateBR(rx.expiryDate)}` : ''}
                             </span>
-                            {' · '}
-                            <span>
-                              {rx.origin === 'otica_optometrista'
-                                ? 'Exame na Ótica'
-                                : 'Receita Externa'}
-                            </span>
-                            {rx.professionalName ? ` · ${rx.professionalName}` : ''}
                           </div>
-                          <span className="font-mono text-slate-400 tabular-nums">
-                            {formatDateBR(rx.examDate)}
-                          </span>
-                        </div>
 
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs font-mono tabular-nums border-collapse">
-                            <thead>
-                              <tr className="text-slate-400 border-b border-white/10">
-                                <th className="text-left py-1.5 pr-2 font-sans font-medium">Olho</th>
-                                <th className="text-right py-1.5 px-2">ESF</th>
-                                <th className="text-right py-1.5 px-2">CIL</th>
-                                <th className="text-right py-1.5 px-2">EIXO</th>
-                                <th className="text-right py-1.5 px-2">ADD</th>
-                                <th className="text-right py-1.5 px-2">DNP</th>
-                                <th className="text-right py-1.5 pl-2">ALT</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-white/10 text-slate-100">
-                              <tr>
-                                <td className="py-1.5 pr-2 font-sans font-bold text-[#FFD000]">OD</td>
-                                <td className="text-right py-1.5 px-2">{rx.odEsf}</td>
-                                <td className="text-right py-1.5 px-2">{rx.odCil}</td>
-                                <td className="text-right py-1.5 px-2">{rx.odEixo || '—'}</td>
-                                <td className="text-right py-1.5 px-2">{rx.odAdd || '—'}</td>
-                                <td className="text-right py-1.5 px-2">{rx.odDnp || '—'}</td>
-                                <td className="text-right py-1.5 pl-2">{rx.odAltura || '—'}</td>
-                              </tr>
-                              <tr>
-                                <td className="py-1.5 pr-2 font-sans font-bold text-[#FFD000]">OE</td>
-                                <td className="text-right py-1.5 px-2">{rx.oeEsf}</td>
-                                <td className="text-right py-1.5 px-2">{rx.oeCil}</td>
-                                <td className="text-right py-1.5 px-2">{rx.oeEixo || '—'}</td>
-                                <td className="text-right py-1.5 px-2">{rx.oeAdd || '—'}</td>
-                                <td className="text-right py-1.5 px-2">{rx.oeDnp || '—'}</td>
-                                <td className="text-right py-1.5 pl-2">{rx.oeAltura || '—'}</td>
-                              </tr>
-                            </tbody>
-                          </table>
-                        </div>
+                          {isExpired && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                              <span className="inline-flex items-center gap-1.5 font-semibold">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Receita vencida (&gt;= 12 meses)
+                              </span>
+                              <a
+                                href={buildWhatsAppHref(
+                                  selectedCustomer.phone,
+                                  buildCustomerMessage(selectedCustomer, 'renewal')
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                Convidar p/ revisão
+                              </a>
+                            </div>
+                          )}
 
-                        <OpticalRxDiagram
-                          compact
-                          od={{
-                            esf: rx.odEsf,
-                            cil: rx.odCil,
-                            eixo: rx.odEixo,
-                            add: rx.odAdd,
-                            dnp: rx.odDnp,
-                            altura: rx.odAltura,
-                          }}
-                          oe={{
-                            esf: rx.oeEsf,
-                            cil: rx.oeCil,
-                            eixo: rx.oeEixo,
-                            add: rx.oeAdd,
-                            dnp: rx.oeDnp,
-                            altura: rx.oeAltura,
-                          }}
-                          lensType={rx.lensType}
-                          medidaAro={rx.medidaAro}
-                          prisma={rx.prisma}
-                        />
-
-                        {(rx.dpTotal || rx.prisma || rx.medidaAro || rx.queixa) && (
-                          <div className="grid sm:grid-cols-2 gap-1.5 text-xs text-slate-300 tech-surface border border-white/10 rounded-md p-2.5">
-                            {rx.dpTotal && (
-                              <p>
-                                <span className="font-medium text-slate-400">DP Total:</span>{' '}
-                                <span className="font-mono text-white">{rx.dpTotal}</span>
-                              </p>
-                            )}
-                            {rx.prisma && (
-                              <p>
-                                <span className="font-medium text-slate-400">Prisma / Base:</span>{' '}
-                                <span className="font-mono text-white">{rx.prisma}</span>
-                              </p>
-                            )}
-                            {rx.medidaAro && (
-                              <p>
-                                <span className="font-medium text-slate-400">Aro / Ponte / Haste:</span>{' '}
-                                <span className="font-mono text-white">{rx.medidaAro}</span>
-                              </p>
-                            )}
-                            {rx.queixa && (
-                              <p>
-                                <span className="font-medium text-slate-400">Queixa:</span>{' '}
-                                <span className="text-white">{rx.queixa}</span>
-                              </p>
-                            )}
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs font-mono tabular-nums border-collapse">
+                              <thead>
+                                <tr className="text-slate-500 border-b border-slate-200">
+                                  <th className="text-left py-1.5 pr-2 font-sans font-semibold">Olho</th>
+                                  <th className="text-right py-1.5 px-2">ESF</th>
+                                  <th className="text-right py-1.5 px-2">CIL</th>
+                                  <th className="text-right py-1.5 px-2">EIXO</th>
+                                  <th className="text-right py-1.5 px-2">ADD</th>
+                                  <th className="text-right py-1.5 px-2">DNP L/P</th>
+                                  <th className="text-right py-1.5 pl-2">ALT</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200 text-slate-800">
+                                <tr>
+                                  <td className="py-1.5 pr-2 font-sans font-bold text-[#090B0E]">OD</td>
+                                  <td className="text-right py-1.5 px-2">{rx.odEsf}</td>
+                                  <td className="text-right py-1.5 px-2">{rx.odCil}</td>
+                                  <td className="text-right py-1.5 px-2">{rx.odEixo || '—'}</td>
+                                  <td className="text-right py-1.5 px-2">{rx.odAdd || '—'}</td>
+                                  <td className="text-right py-1.5 px-2">
+                                    {rx.odDnp || '—'}
+                                    {rx.odDnpPerto ? ` / ${rx.odDnpPerto}` : ''}
+                                  </td>
+                                  <td className="text-right py-1.5 pl-2">{rx.odAltura || '—'}</td>
+                                </tr>
+                                <tr>
+                                  <td className="py-1.5 pr-2 font-sans font-bold text-[#090B0E]">OE</td>
+                                  <td className="text-right py-1.5 px-2">{rx.oeEsf}</td>
+                                  <td className="text-right py-1.5 px-2">{rx.oeCil}</td>
+                                  <td className="text-right py-1.5 px-2">{rx.oeEixo || '—'}</td>
+                                  <td className="text-right py-1.5 px-2">{rx.oeAdd || '—'}</td>
+                                  <td className="text-right py-1.5 px-2">
+                                    {rx.oeDnp || '—'}
+                                    {rx.oeDnpPerto ? ` / ${rx.oeDnpPerto}` : ''}
+                                  </td>
+                                  <td className="text-right py-1.5 pl-2">{rx.oeAltura || '—'}</td>
+                                </tr>
+                              </tbody>
+                            </table>
                           </div>
-                        )}
 
-                        {rx.notes && (
-                          <p className="text-xs text-slate-400">{rx.notes}</p>
-                        )}
+                          {expandedDiagramRxId === rx.id && (
+                            <OpticalRxDiagram
+                              compact
+                              od={{
+                                esf: rx.odEsf,
+                                cil: rx.odCil,
+                                eixo: rx.odEixo,
+                                add: rx.odAdd,
+                                dnp: rx.odDnp,
+                                altura: rx.odAltura,
+                              }}
+                              oe={{
+                                esf: rx.oeEsf,
+                                cil: rx.oeCil,
+                                eixo: rx.oeEixo,
+                                add: rx.oeAdd,
+                                dnp: rx.oeDnp,
+                                altura: rx.oeAltura,
+                              }}
+                              lensType={rx.lensType}
+                              medidaAro={rx.medidaAro}
+                              prisma={rx.prisma}
+                            />
+                          )}
 
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => onCreateOrderFromPrescription(selectedCustomer, rx)}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FFD000] hover:text-[#FFE875] cursor-pointer"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Gerar OS com esta receita</span>
-                          </button>
+                          {(rx.dpTotal || rx.prisma || rx.prismaBase || rx.medidaAro || rx.queixa || rx.fileName || rx.fileUrl) && (
+                            <div className="grid sm:grid-cols-2 gap-1.5 text-xs text-slate-700 tech-surface border border-slate-200 rounded-md p-2.5">
+                              {rx.dpTotal && (
+                                <p>
+                                  <span className="font-medium text-slate-500">DP Total:</span>{' '}
+                                  <span className="font-mono text-slate-900">{rx.dpTotal}</span>
+                                </p>
+                              )}
+                              {(rx.prisma || rx.prismaBase) && (
+                                <p>
+                                  <span className="font-medium text-slate-500">Prisma / Base:</span>{' '}
+                                  <span className="font-mono text-slate-900">
+                                    {[rx.prisma, rx.prismaBase].filter(Boolean).join(' · ')}
+                                  </span>
+                                </p>
+                              )}
+                              {rx.medidaAro && (
+                                <p>
+                                  <span className="font-medium text-slate-500">Aro / Ponte / Haste:</span>{' '}
+                                  <span className="font-mono text-slate-900">{rx.medidaAro}</span>
+                                </p>
+                              )}
+                              {rx.queixa && (
+                                <p>
+                                  <span className="font-medium text-slate-500">Queixa:</span>{' '}
+                                  <span className="text-slate-900">{rx.queixa}</span>
+                                </p>
+                              )}
+                              {(rx.fileName || rx.fileUrl) && (
+                                <p className="sm:col-span-2 flex items-center gap-1.5">
+                                  <Paperclip className="w-3 h-3 text-amber-700 shrink-0" />
+                                  <span className="font-mono text-slate-800 truncate">
+                                    {rx.fileName || 'Receita anexada'}
+                                  </span>
+                                  {rx.fileUrl && /^https?:\/\//i.test(rx.fileUrl) && (
+                                    <a
+                                      href={rx.fileUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-amber-700 font-semibold hover:underline ml-1"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                      <span>Abrir</span>
+                                    </a>
+                                  )}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {rx.notes && (
+                            <p className="text-xs text-slate-500">{rx.notes}</p>
+                          )}
+
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedDiagramRxId((curr) => (curr === rx.id ? null : rx.id))
+                              }
+                              className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                            >
+                              {expandedDiagramRxId === rx.id ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                              <span>{expandedDiagramRxId === rx.id ? 'Ocultar diagrama' : 'Ver diagrama'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => onCreateOrderFromPrescription(selectedCustomer, rx)}
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:text-[#090B0E] cursor-pointer"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Gerar OS com esta receita</span>
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -807,16 +945,16 @@ export const CustomersView: React.FC<Props> = ({
 
       {/* Modal Cliente */}
       {showCustomerModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-white/15 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-lg font-bold text-[#090B0E]">
                 {editingCustomer ? 'Editar Cliente' : 'Novo Cliente'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowCustomerModal(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -824,7 +962,7 @@ export const CustomersView: React.FC<Props> = ({
             <form onSubmit={handleSaveCustomer} className="space-y-3">
               <div className="grid sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Nome completo *
                   </label>
                   <input
@@ -833,11 +971,11 @@ export const CustomersView: React.FC<Props> = ({
                     maxLength={FIELD_LIMITS.customerName}
                     value={cName}
                     onChange={(e) => setCName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     WhatsApp / Telefone *
                   </label>
                   <input
@@ -847,31 +985,31 @@ export const CustomersView: React.FC<Props> = ({
                     value={cPhone}
                     onChange={(e) => setCPhone(e.target.value)}
                     placeholder="(11) 99999-0000"
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">CPF</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">CPF</label>
                   <input
                     type="text"
                     maxLength={20}
                     value={cCpf}
                     onChange={(e) => setCCpf(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">RG</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">RG</label>
                   <input
                     type="text"
                     maxLength={FIELD_LIMITS.rg}
                     value={cRg}
                     onChange={(e) => setCRg(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Data de nascimento *
                   </label>
                   <input
@@ -879,11 +1017,11 @@ export const CustomersView: React.FC<Props> = ({
                     required
                     value={cBirth}
                     onChange={(e) => setCBirth(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Convênio / Parceria
                   </label>
                   <input
@@ -892,11 +1030,11 @@ export const CustomersView: React.FC<Props> = ({
                     value={cConvenio}
                     onChange={(e) => setCConvenio(e.target.value)}
                     placeholder="Opcional"
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     E-mail
                   </label>
                   <input
@@ -904,17 +1042,17 @@ export const CustomersView: React.FC<Props> = ({
                     maxLength={100}
                     value={cEmail}
                     onChange={(e) => setCEmail(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Unidade de atendimento
                   </label>
                   <select
                     value={cStoreId}
                     onChange={(e) => setCStoreId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   >
                     {stores.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -923,8 +1061,34 @@ export const CustomersView: React.FC<Props> = ({
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Alergias / Sensibilidades
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={cAllergies}
+                    onChange={(e) => setCAllergies(e.target.value)}
+                    placeholder="Ex.: Níquel, látex..."
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                  />
+                </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Preferências de armação / lentes
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={cPreferences}
+                    onChange={(e) => setCPreferences(e.target.value)}
+                    placeholder="Ex.: Armação leve em titânio, filtro azul..."
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Endereço completo
                   </label>
                   <input
@@ -933,19 +1097,19 @@ export const CustomersView: React.FC<Props> = ({
                     value={cAddress}
                     onChange={(e) => setCAddress(e.target.value)}
                     placeholder="Rua, número, bairro e cidade"
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Observações / Preferências
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Observações gerais
                   </label>
                   <textarea
                     rows={2}
                     maxLength={FIELD_LIMITS.notes}
                     value={cNotes}
                     onChange={(e) => setCNotes(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
               </div>
@@ -953,14 +1117,14 @@ export const CustomersView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowCustomerModal(false)}
-                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.06] border border-white/15 rounded-lg hover:bg-white/[0.12] cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
                 >
                   {saving ? 'Salvando...' : 'Salvar Cliente'}
                 </button>
@@ -972,72 +1136,44 @@ export const CustomersView: React.FC<Props> = ({
 
       {/* Modal Nova Receita */}
       {showRxModal && selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="tech-surface tech-reticle border border-white/15 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="tech-surface border border-slate-200 rounded-xl max-w-3xl w-full p-5 sm:p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200">
               <div>
-                <h3 className="font-display text-lg font-bold text-white">
-                  Nova Receita / Exame Oftalmológico
+                <h3 className="font-display text-base sm:text-lg font-bold text-[#090B0E]">
+                  Registrar Receita
                 </h3>
-                <p className="text-xs text-slate-400">Cliente: {selectedCustomer.name}</p>
+                <p className="text-xs text-slate-500">{selectedCustomer.name}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowRxModal(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                aria-label="Fechar modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSavePrescription} className="space-y-4">
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div className="grid sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Origem da receita
-                  </label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Origem</label>
                   <select
                     value={rxOrigin}
                     onChange={(e) => setRxOrigin(e.target.value as PrescriptionOrigin)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   >
-                    <option value="otica_optometrista">Exame na ótica (Optometrista)</option>
-                    <option value="receita_externa">Receita externa (Oftalmologista)</option>
+                    <option value="otica_optometrista">Exame na Ótica</option>
+                    <option value="receita_externa">Receita Externa</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Profissional
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={rxProfName}
-                    onChange={(e) => setRxProfName(e.target.value)}
-                    placeholder="Nome do optometrista/médico"
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    CRM / Registro CBO
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={30}
-                    value={rxProfCrm}
-                    onChange={(e) => setRxProfCrm(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Tipo de lente indicada
-                  </label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Tipo de lente</label>
                   <select
                     value={rxLensType}
                     onChange={(e) => setRxLensType(e.target.value as LensType)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   >
                     {Object.entries(LENS_TYPE_LABELS).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -1047,7 +1183,7 @@ export const CustomersView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
                     Data do exame *
                   </label>
                   <input
@@ -1059,143 +1195,203 @@ export const CustomersView: React.FC<Props> = ({
                       setRxExamDate(val);
                       if (val) setRxExpiryDate(addDaysToISO(val, 365));
                     }}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Revisão anual (+365 dias)
-                  </label>
+              </div>
+
+              <RxCompactGrid
+                od={{
+                  esf: odEsf,
+                  cil: odCil,
+                  eixo: odEixo,
+                  add: odAdd,
+                  dnp: odDnp,
+                  altura: odAltura,
+                }}
+                oe={{
+                  esf: oeEsf,
+                  cil: oeCil,
+                  eixo: oeEixo,
+                  add: oeAdd,
+                  dnp: oeDnp,
+                  altura: oeAltura,
+                }}
+                onOdChange={(field: keyof RxEyeValues, val: string) => {
+                  if (field === 'esf') setOdEsf(val);
+                  if (field === 'cil') setOdCil(val);
+                  if (field === 'eixo') setOdEixo(val);
+                  if (field === 'add') setOdAdd(val);
+                  if (field === 'dnp') setOdDnp(val);
+                  if (field === 'altura') setOdAltura(val);
+                }}
+                onOeChange={(field: keyof RxEyeValues, val: string) => {
+                  if (field === 'esf') setOeEsf(val);
+                  if (field === 'cil') setOeCil(val);
+                  if (field === 'eixo') setOeEixo(val);
+                  if (field === 'add') setOeAdd(val);
+                  if (field === 'dnp') setOeDnp(val);
+                  if (field === 'altura') setOeAltura(val);
+                }}
+                onCopyOdToOe={copyOdToOe}
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowRxExtras((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-amber-700 cursor-pointer"
+                >
+                  {showRxExtras ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {showRxExtras
+                      ? 'Ocultar dados extras'
+                      : 'DNP perto, Prisma/Base, Médico/CRM e foto/PDF da receita'}
+                  </span>
+                </button>
+                <span className="text-xs text-slate-500">
+                  Validade (12m): <strong className="font-mono text-slate-800">{formatDateBR(rxExpiryDate)}</strong>
+                </span>
+              </div>
+
+              {showRxExtras && (
+                <div className="space-y-3 pt-3 border-t border-slate-200 ideal-pop">
+                  <div className="grid sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      maxLength={12}
+                      value={odDnpPerto}
+                      onChange={(e) => setOdDnpPerto(e.target.value)}
+                      placeholder="OD DNP Perto (mm)"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={12}
+                      value={oeDnpPerto}
+                      onChange={(e) => setOeDnpPerto(e.target.value)}
+                      placeholder="OE DNP Perto (mm)"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      maxLength={24}
+                      value={prismaBase}
+                      onChange={(e) => setPrismaBase(e.target.value)}
+                      placeholder="Base do Prisma (ex.: Nasal/Temporal)"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={rxProfName}
+                      onChange={(e) => setRxProfName(e.target.value)}
+                      placeholder="Nome do médico / optometrista"
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={30}
+                      value={rxProfCrm}
+                      onChange={(e) => setRxProfCrm(e.target.value)}
+                      placeholder="CRM / Registro"
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      type="date"
+                      value={rxExpiryDate}
+                      onChange={(e) => setRxExpiryDate(e.target.value)}
+                      aria-label="Data de validade"
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      maxLength={16}
+                      value={dpTotal}
+                      onChange={(e) => setDpTotal(e.target.value)}
+                      placeholder="DP Total (ex.: 63/61 mm)"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      maxLength={24}
+                      value={prisma}
+                      onChange={(e) => setPrisma(e.target.value)}
+                      placeholder="Prisma (dioptria)"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                    <input
+                      maxLength={24}
+                      value={medidaAro}
+                      onChange={(e) => setMedidaAro(e.target.value)}
+                      placeholder="Aro-Ponte-Haste (52-18-140)"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer shrink-0">
+                        <Paperclip className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Foto / PDF</span>
+                        <input
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png,.webp"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) setRxFileName(f.name.slice(0, 120));
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={rxFileName}
+                        onChange={(e) => setRxFileName(e.target.value)}
+                        placeholder="Nome do arquivo da receita"
+                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                      />
+                    </div>
+                    <input
+                      type="url"
+                      maxLength={300}
+                      value={rxFileUrl}
+                      onChange={(e) => setRxFileUrl(e.target.value)}
+                      placeholder="URL externa da receita (Drive/Nuvem opcional)"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                    />
+                  </div>
                   <input
-                    type="date"
-                    value={rxExpiryDate}
-                    onChange={(e) => setRxExpiryDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                    maxLength={160}
+                    value={queixa}
+                    onChange={(e) => setQueixa(e.target.value)}
+                    placeholder="Queixa principal (ex.: leitura, fotofobia, telas)"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
+                  />
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={rxNotes}
+                    onChange={(e) => setRxNotes(e.target.value)}
+                    placeholder="Observações técnicas ou recomendações..."
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-[#090B0E]"
                   />
                 </div>
-              </div>
+              )}
 
-              {/* Cartões OD / OE com botões rápidos +/- e seletores */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <RxEyeCard
-                  eyeLabel="Olho Direito"
-                  eyeBadge="OD"
-                  values={{
-                    esf: odEsf,
-                    cil: odCil,
-                    eixo: odEixo,
-                    add: odAdd,
-                    dnp: odDnp,
-                    altura: odAltura,
-                  }}
-                  onChange={(field: keyof RxEyeValues, val: string) => {
-                    if (field === 'esf') setOdEsf(val);
-                    if (field === 'cil') setOdCil(val);
-                    if (field === 'eixo') setOdEixo(val);
-                    if (field === 'add') setOdAdd(val);
-                    if (field === 'dnp') setOdDnp(val);
-                    if (field === 'altura') setOdAltura(val);
-                  }}
-                />
-                <RxEyeCard
-                  eyeLabel="Olho Esquerdo"
-                  eyeBadge="OE"
-                  values={{
-                    esf: oeEsf,
-                    cil: oeCil,
-                    eixo: oeEixo,
-                    add: oeAdd,
-                    dnp: oeDnp,
-                    altura: oeAltura,
-                  }}
-                  onChange={(field: keyof RxEyeValues, val: string) => {
-                    if (field === 'esf') setOeEsf(val);
-                    if (field === 'cil') setOeCil(val);
-                    if (field === 'eixo') setOeEixo(val);
-                    if (field === 'add') setOeAdd(val);
-                    if (field === 'dnp') setOeDnp(val);
-                    if (field === 'altura') setOeAltura(val);
-                  }}
-                />
-              </div>
-
-              <div className="grid sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    DP Total (Longe/Perto)
-                  </label>
-                  <input
-                    maxLength={16}
-                    value={dpTotal}
-                    onChange={(e) => setDpTotal(e.target.value)}
-                    placeholder="Ex.: 63 / 61 mm"
-                    className="w-full px-3 py-2 text-sm font-mono bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Prisma / Base
-                  </label>
-                  <input
-                    maxLength={24}
-                    value={prisma}
-                    onChange={(e) => setPrisma(e.target.value)}
-                    placeholder="Opcional"
-                    className="w-full px-3 py-2 text-sm font-mono bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Medidas da Armação (Aro-Ponte-Haste)
-                  </label>
-                  <input
-                    maxLength={24}
-                    value={medidaAro}
-                    onChange={(e) => setMedidaAro(e.target.value)}
-                    placeholder="Ex.: 52-18-140"
-                    className="w-full px-3 py-2 text-sm font-mono bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Queixa principal / Histórico visual
-                </label>
-                <input
-                  maxLength={160}
-                  value={queixa}
-                  onChange={(e) => setQueixa(e.target.value)}
-                  placeholder="Ex.: Dificuldade para leitura, fotofobia, uso prolongado de telas"
-                  className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Observações técnicas / Recomendações
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={400}
-                  value={rxNotes}
-                  onChange={(e) => setRxNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setShowRxModal(false)}
-                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.06] border border-white/15 rounded-lg hover:bg-white/[0.12] cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
                 >
                   {saving ? 'Salvando...' : 'Salvar Receita'}
                 </button>
@@ -1207,42 +1403,42 @@ export const CustomersView: React.FC<Props> = ({
 
       {/* Modal Importar CSV */}
       {showCsvModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-white/15 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-lg font-bold text-[#090B0E]">
                 Importar Clientes de Planilha (CSV)
               </h3>
               <button
                 type="button"
                 onClick={() => setShowCsvModal(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-xs text-slate-400">
-              Cole linhas no formato <span className="font-mono font-semibold text-[#FFD000]">Nome;Telefone;CPF;Nascimento;Convenio</span> (máximo 50 linhas por lote).
+            <p className="text-xs text-slate-500">
+              Cole linhas no formato <span className="font-mono font-semibold text-amber-700">Nome;Telefone;CPF;Nascimento;Convenio</span> (máximo 50 linhas por lote).
             </p>
             <form onSubmit={handleCsvImport} className="space-y-3">
               <textarea
                 rows={6}
                 value={csvText}
                 onChange={(e) => setCsvText(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-[#090B0E]"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowCsvModal(false)}
-                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.06] border border-white/15 rounded-lg hover:bg-white/[0.12] cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
                 >
                   {saving ? 'Importando...' : 'Importar Clientes'}
                 </button>

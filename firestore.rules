@@ -123,7 +123,8 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'name', 'phone', 'birthDate', 'storeId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId', 'name', 'cpf', 'rg', 'phone', 'birthDate', 'email',
-          'address', 'convenio', 'storeId', 'notes', 'lastExamDate', 'createdAt', 'updatedAt'
+          'address', 'convenio', 'storeId', 'allergies', 'preferences',
+          'notes', 'lastExamDate', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isReqStr(data, 'name', 100)
@@ -135,6 +136,8 @@ service cloud.firestore {
         && isOptStr(data, 'address', 160)
         && isOptStr(data, 'convenio', 60)
         && isReqStr(data, 'storeId', 128)
+        && isOptStr(data, 'allergies', 200)
+        && isOptStr(data, 'preferences', 200)
         && isOptStr(data, 'notes', 500)
         && isOptStr(data, 'lastExamDate', 12)
         && data.createdAt is timestamp
@@ -176,10 +179,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'customerId', 'customerName', 'origin', 'professionalName',
           'professionalCrm', 'examDate', 'expiryDate', 'lensType',
-          'odEsf', 'odCil', 'odEixo', 'odAdd', 'odDnp', 'odAltura',
-          'oeEsf', 'oeCil', 'oeEixo', 'oeAdd', 'oeDnp', 'oeAltura',
-          'dpTotal', 'prisma', 'medidaAro', 'queixa',
-          'notes', 'createdAt', 'updatedAt'
+          'odEsf', 'odCil', 'odEixo', 'odAdd', 'odDnp', 'odDnpPerto', 'odAltura',
+          'oeEsf', 'oeCil', 'oeEixo', 'oeAdd', 'oeDnp', 'oeDnpPerto', 'oeAltura',
+          'dpTotal', 'prisma', 'prismaBase', 'medidaAro', 'queixa',
+          'fileName', 'fileUrl', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isReqStr(data, 'customerId', 128)
@@ -195,17 +198,22 @@ service cloud.firestore {
         && isOptStr(data, 'odEixo', 8)
         && isOptStr(data, 'odAdd', 12)
         && isOptStr(data, 'odDnp', 12)
+        && isOptStr(data, 'odDnpPerto', 12)
         && isOptStr(data, 'odAltura', 12)
         && isReqStr(data, 'oeEsf', 12)
         && isReqStr(data, 'oeCil', 12)
         && isOptStr(data, 'oeEixo', 8)
         && isOptStr(data, 'oeAdd', 12)
         && isOptStr(data, 'oeDnp', 12)
+        && isOptStr(data, 'oeDnpPerto', 12)
         && isOptStr(data, 'oeAltura', 12)
         && isOptStr(data, 'dpTotal', 16)
         && isOptStr(data, 'prisma', 24)
+        && isOptStr(data, 'prismaBase', 24)
         && isOptStr(data, 'medidaAro', 24)
         && isOptStr(data, 'queixa', 160)
+        && isOptStr(data, 'fileName', 120)
+        && isOptStr(data, 'fileUrl', 300)
         && isOptStr(data, 'notes', 400)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -219,10 +227,14 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'orderNumber', 'storeId', 'customerId', 'customerName',
-          'customerPhone', 'prescriptionId', 'prescriptionSummary', 'sellerId',
-          'sellerName', 'assemblerName', 'frameDescription', 'frameProductId',
+          'customerPhone', 'prescriptionId', 'prescriptionSummary',
+          'isSolarNoRx', 'isCustomerFrame', 'frameDamageChecklist',
+          'sellerId', 'sellerName', 'assemblerName', 'frameDescription', 'frameProductId', 'frameReserved',
           'lensDescription', 'treatments', 'assemblyType', 'labName',
-          'labOrderCode', 'dueDate', 'status', 'totalAmount', 'depositAmount',
+          'labOrderCode', 'dueDate', 'status', 'stageHistory',
+          'lensometryChecked', 'lensometrySummary', 'lensometryCheckedBy',
+          'totalAmount', 'discountAmount', 'discountPercent', 'depositAmount',
+          'paymentMethod', 'installmentsCount',
           'paymentRecorded', 'paidSaleId', 'stockDeducted', 'commissionRecorded',
           'whatsappNotified', 'notes', 'createdAt', 'updatedAt'
         ])
@@ -234,20 +246,32 @@ service cloud.firestore {
         && isOptStr(data, 'customerPhone', 24)
         && isOptStr(data, 'prescriptionId', 128)
         && isOptStr(data, 'prescriptionSummary', 200)
+        && (!('isSolarNoRx' in data) || data.isSolarNoRx is bool)
+        && (!('isCustomerFrame' in data) || data.isCustomerFrame is bool)
+        && isOptStr(data, 'frameDamageChecklist', 300)
         && isOptStr(data, 'sellerId', 128)
         && isOptStr(data, 'sellerName', 80)
         && isOptStr(data, 'assemblerName', 80)
         && isReqStr(data, 'frameDescription', 120)
         && isOptStr(data, 'frameProductId', 128)
+        && (!('frameReserved' in data) || data.frameReserved is bool)
         && isReqStr(data, 'lensDescription', 160)
         && isOptStr(data, 'treatments', 120)
         && data.assemblyType in ['montagem_propria', 'lab_externo']
         && isOptStr(data, 'labName', 80)
         && isOptStr(data, 'labOrderCode', 40)
         && isOptStr(data, 'dueDate', 12)
-        && data.status in ['orcamento', 'aprovado', 'laboratorio', 'lente_chegou', 'montagem', 'pronto', 'entregue', 'cancelado']
+        && data.status in ['orcamento', 'aprovado', 'laboratorio', 'lente_chegou', 'montagem', 'conferencia', 'pronto', 'entregue', 'garantia', 'cancelado']
+        && isOptStr(data, 'stageHistory', 1200)
+        && (!('lensometryChecked' in data) || data.lensometryChecked is bool)
+        && isOptStr(data, 'lensometrySummary', 300)
+        && isOptStr(data, 'lensometryCheckedBy', 80)
         && data.totalAmount is number && data.totalAmount >= 0
+        && (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0))
+        && (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100))
         && data.depositAmount is number && data.depositAmount >= 0
+        && (!('paymentMethod' in data) || data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio', 'link_pagamento', 'transferencia', 'boleto'])
+        && (!('installmentsCount' in data) || (data.installmentsCount is number && data.installmentsCount >= 1 && data.installmentsCount <= 36))
         && (!('paymentRecorded' in data) || data.paymentRecorded is bool)
         && isOptStr(data, 'paidSaleId', 128)
         && (!('stockDeducted' in data) || data.stockDeducted is bool)
@@ -264,20 +288,27 @@ service cloud.firestore {
           'costPrice', 'salePrice', 'stockQty', 'minStock', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'sku', 'barcode', 'name', 'brand', 'category',
-          'storeId', 'costPrice', 'salePrice', 'stockQty', 'minStock',
-          'supplier', 'imageKey', 'createdAt', 'updatedAt'
+          'ownerId', 'sku', 'barcode', 'name', 'brand', 'modelRef',
+          'color', 'frameSize', 'frameMaterial', 'lensOriginType',
+          'category', 'storeId', 'costPrice', 'salePrice', 'stockQty',
+          'reservedQty', 'minStock', 'supplier', 'imageKey', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isReqStr(data, 'sku', 32)
         && isReqStr(data, 'barcode', 32)
         && isReqStr(data, 'name', 100)
         && isOptStr(data, 'brand', 60)
+        && isOptStr(data, 'modelRef', 60)
+        && isOptStr(data, 'color', 40)
+        && isOptStr(data, 'frameSize', 24)
+        && (!('frameMaterial' in data) || data.frameMaterial in ['acetato', 'metal', 'titanio', 'tr90', 'misto', ''])
+        && (!('lensOriginType' in data) || data.lensOriginType in ['pronta', 'surfacada', ''])
         && data.category in ['armacao_grau', 'solar', 'lente_oftalmica', 'lente_contato', 'acessorio', 'servico']
         && isReqStr(data, 'storeId', 128)
         && data.costPrice is number && data.costPrice >= 0
         && data.salePrice is number && data.salePrice >= 0
         && data.stockQty is number && data.stockQty >= 0
+        && (!('reservedQty' in data) || (data.reservedQty is number && data.reservedQty >= 0))
         && data.minStock is number && data.minStock >= 0
         && isOptStr(data, 'supplier', 80)
         && isOptStr(data, 'imageKey', 40)
@@ -309,7 +340,7 @@ service cloud.firestore {
         && isOptStr(data, 'sellerName', 80)
         && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100
         && data.commissionAmount is number && data.commissionAmount >= 0
-        && data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio']
+        && data.paymentMethod in ['pix', 'dinheiro', 'debito', 'credito', 'crediario', 'convenio', 'link_pagamento', 'transferencia', 'boleto']
         && data.installmentsCount is number && data.installmentsCount >= 1 && data.installmentsCount <= 36
         && data.totalAmount is number && data.totalAmount >= 0
         && data.discountAmount is number && data.discountAmount >= 0
@@ -489,6 +520,81 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCashRegister(data) {
+      return data.keys().hasAll([
+          'ownerId', 'storeId', 'operatorName', 'openedAtISO',
+          'openingBalance', 'cashSalesTotal', 'pixCardTotal', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'storeId', 'operatorId', 'operatorName', 'openedAtISO',
+          'closedAtISO', 'openingBalance', 'cashSalesTotal', 'pixCardTotal',
+          'countedBalance', 'differenceAmount', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isReqStr(data, 'storeId', 128)
+        && isOptStr(data, 'operatorId', 128)
+        && isReqStr(data, 'operatorName', 80)
+        && isReqStr(data, 'openedAtISO', 24)
+        && isOptStr(data, 'closedAtISO', 24)
+        && data.openingBalance is number && data.openingBalance >= 0
+        && data.cashSalesTotal is number && data.cashSalesTotal >= 0
+        && data.pixCardTotal is number && data.pixCardTotal >= 0
+        && (!('countedBalance' in data) || (data.countedBalance is number && data.countedBalance >= 0))
+        && (!('differenceAmount' in data) || data.differenceAmount is number)
+        && data.status in ['aberto', 'fechado']
+        && isOptStr(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayable(data) {
+      return data.keys().hasAll([
+          'ownerId', 'storeId', 'description', 'supplierName', 'category',
+          'dueDate', 'amount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'storeId', 'description', 'supplierName', 'category',
+          'dueDate', 'amount', 'status', 'paidDate', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isReqStr(data, 'storeId', 128)
+        && isReqStr(data, 'description', 120)
+        && isReqStr(data, 'supplierName', 80)
+        && data.category in ['armacao', 'laboratorio', 'despesa_fixa', 'outro']
+        && isReqStr(data, 'dueDate', 12)
+        && data.amount is number && data.amount >= 0
+        && data.status in ['aberto', 'pago']
+        && isOptStr(data, 'paidDate', 12)
+        && isOptStr(data, 'notes', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'storeId', 'action', 'actorName', 'actorRole',
+          'targetType', 'targetLabel', 'details', 'createdAtISO',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'storeId', 'action', 'actorName', 'actorRole',
+          'targetType', 'targetLabel', 'details', 'createdAtISO',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isReqStr(data, 'storeId', 128)
+        && data.action in ['alteracao_preco', 'desconto_acima_limite', 'cancelamento_os', 'exclusao_os', 'estorno_venda', 'ajuste_estoque']
+        && isReqStr(data, 'actorName', 80)
+        && isReqStr(data, 'actorRole', 40)
+        && isReqStr(data, 'targetType', 40)
+        && isReqStr(data, 'targetLabel', 120)
+        && isReqStr(data, 'details', 400)
+        && isReqStr(data, 'createdAtISO', 24)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Collection Rules
     match /shops/{shopId} {
       allow get: if isVerifiedUser() && isValidId(shopId) && (existing().ownerId == request.auth.uid || isAdmin());
@@ -563,7 +669,8 @@ service cloud.firestore {
             isAdmin() ||
             (isShopOwner(shopId) && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'cpf', 'rg', 'phone', 'birthDate', 'email',
-              'address', 'convenio', 'storeId', 'notes', 'lastExamDate', 'updatedAt'
+              'address', 'convenio', 'storeId', 'allergies', 'preferences',
+              'notes', 'lastExamDate', 'updatedAt'
             ]))
           );
         allow delete: if isValidId(shopId) && isValidId(customerId) && (isShopOwner(shopId) || isAdmin());
@@ -606,9 +713,9 @@ service cloud.firestore {
             isAdmin() ||
             (isShopOwner(shopId) && incoming().diff(existing()).affectedKeys().hasOnly([
               'origin', 'professionalName', 'professionalCrm', 'examDate', 'expiryDate',
-              'lensType', 'odEsf', 'odCil', 'odEixo', 'odAdd', 'odDnp', 'odAltura',
-              'oeEsf', 'oeCil', 'oeEixo', 'oeAdd', 'oeDnp', 'oeAltura',
-              'dpTotal', 'prisma', 'medidaAro', 'queixa', 'notes', 'updatedAt'
+              'lensType', 'odEsf', 'odCil', 'odEixo', 'odAdd', 'odDnp', 'odDnpPerto', 'odAltura',
+              'oeEsf', 'oeCil', 'oeEixo', 'oeAdd', 'oeDnp', 'oeDnpPerto', 'oeAltura',
+              'dpTotal', 'prisma', 'prismaBase', 'medidaAro', 'queixa', 'fileName', 'fileUrl', 'notes', 'updatedAt'
             ]))
           );
         allow delete: if isValidId(shopId) && isValidId(prescriptionId) && (isShopOwner(shopId) || isAdmin());
@@ -619,7 +726,7 @@ service cloud.firestore {
         allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
         allow create: if isValidId(shopId) && isValidId(orderId) && isValidServiceOrder(incoming())
           && isShopOwner(shopId)
-          && (!(incoming().status in ['montagem', 'pronto', 'entregue']) || isOrderFinancialReady(shopId, incoming()))
+          && (!(incoming().status in ['montagem', 'conferencia', 'pronto', 'entregue']) || isOrderFinancialReady(shopId, incoming()))
           && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(shopId) && isValidId(orderId) && isValidServiceOrder(incoming())
           && incoming().ownerId == existing().ownerId
@@ -628,8 +735,9 @@ service cloud.firestore {
           && (
             isAdmin() ||
             (isShopOwner(shopId)
-              && !(existing().status in ['entregue', 'cancelado'])
-              && (!(incoming().status in ['montagem', 'pronto', 'entregue']) || isOrderFinancialReady(shopId, incoming()))
+              && existing().status != 'cancelado'
+              && (existing().status != 'entregue' || incoming().status == 'garantia')
+              && (!(incoming().status in ['montagem', 'conferencia', 'pronto', 'entregue']) || isOrderFinancialReady(shopId, incoming()))
               && (existing().get('paymentRecorded', false) == false || (
                 incoming().get('paymentRecorded', false) == true &&
                 incoming().get('paidSaleId', '') == existing().get('paidSaleId', '')
@@ -637,16 +745,25 @@ service cloud.firestore {
               && (existing().get('stockDeducted', false) == false || incoming().get('stockDeducted', false) == true)
               && (existing().get('commissionRecorded', false) == false || incoming().get('commissionRecorded', false) == true)
               && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'stageHistory', 'updatedAt']) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['whatsappNotified', 'updatedAt']) ||
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'depositAmount', 'paymentRecorded', 'paidSaleId', 'stockDeducted', 'commissionRecorded', 'status', 'updatedAt'
+                  'status', 'stageHistory', 'lensometryChecked', 'lensometrySummary', 'lensometryCheckedBy', 'updatedAt'
                 ]) ||
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'storeId', 'prescriptionId', 'prescriptionSummary', 'sellerId', 'sellerName',
-                  'assemblerName', 'frameDescription', 'frameProductId', 'lensDescription',
+                  'status', 'stageHistory', 'stockDeducted', 'frameReserved', 'updatedAt'
+                ]) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'depositAmount', 'paymentRecorded', 'paidSaleId', 'stockDeducted', 'commissionRecorded', 'status', 'stageHistory', 'frameReserved', 'updatedAt'
+                ]) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'storeId', 'prescriptionId', 'prescriptionSummary', 'isSolarNoRx', 'isCustomerFrame', 'frameDamageChecklist',
+                  'sellerId', 'sellerName', 'assemblerName', 'frameDescription', 'frameProductId', 'frameReserved', 'lensDescription',
                   'treatments', 'assemblyType', 'labName', 'labOrderCode', 'dueDate',
-                  'status', 'totalAmount', 'depositAmount', 'whatsappNotified', 'notes', 'updatedAt'
+                  'status', 'stageHistory', 'lensometryChecked', 'lensometrySummary', 'lensometryCheckedBy',
+                  'totalAmount', 'discountAmount', 'discountPercent', 'depositAmount', 'paymentMethod', 'installmentsCount',
+                  'whatsappNotified', 'notes', 'updatedAt'
                 ])
               )
             )
@@ -668,9 +785,11 @@ service cloud.firestore {
             isAdmin() ||
             (isShopOwner(shopId) && (
               incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['reservedQty', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'reservedQty', 'updatedAt']) ||
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'sku', 'barcode', 'name', 'brand', 'category', 'storeId',
-                'costPrice', 'salePrice', 'stockQty', 'minStock', 'supplier', 'imageKey', 'updatedAt'
+                'sku', 'barcode', 'name', 'brand', 'modelRef', 'color', 'frameSize', 'frameMaterial', 'lensOriginType',
+                'category', 'storeId', 'costPrice', 'salePrice', 'stockQty', 'reservedQty', 'minStock', 'supplier', 'imageKey', 'updatedAt'
               ])
             ))
           );
@@ -846,6 +965,62 @@ service cloud.firestore {
             ))
           );
         allow delete: if isValidId(shopId) && isValidId(postSaleId) && (isShopOwner(shopId) || isAdmin());
+      }
+
+      match /cashRegisters/{sessionId} {
+        allow get: if isValidId(shopId) && isValidId(sessionId) && (isShopOwner(shopId) || isAdmin());
+        allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(shopId) && isValidId(sessionId) && isValidCashRegister(incoming())
+          && isShopOwner(shopId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(shopId) && isValidId(sessionId) && isValidCashRegister(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isShopOwner(shopId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'cashSalesTotal', 'pixCardTotal', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'closedAtISO', 'countedBalance', 'differenceAmount', 'status', 'notes', 'updatedAt'
+              ])
+            ))
+          );
+        allow delete: if isValidId(shopId) && isValidId(sessionId) && (isShopGerente(shopId) || isAdmin());
+      }
+
+      match /payables/{payableId} {
+        allow get: if isValidId(shopId) && isValidId(payableId) && (isShopOwner(shopId) || isAdmin());
+        allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(shopId) && isValidId(payableId) && isValidPayable(incoming())
+          && isShopOwner(shopId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(shopId) && isValidId(payableId) && isValidPayable(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isShopOwner(shopId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidDate', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'description', 'supplierName', 'category', 'dueDate', 'amount', 'status', 'paidDate', 'notes', 'updatedAt'
+              ])
+            ))
+          );
+        allow delete: if isValidId(shopId) && isValidId(payableId) && (isShopOwner(shopId) || isAdmin());
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isValidId(shopId) && isValidId(logId) && (isShopOwner(shopId) || isAdmin());
+        allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(shopId) && isValidId(logId) && isValidAuditLog(incoming())
+          && isShopOwner(shopId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(shopId) && isValidId(logId) && isAdmin();
       }
     }
   }

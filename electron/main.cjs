@@ -1,10 +1,11 @@
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, net, session, shell } = require('electron');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
 
 const PREFERRED_PORT = 43123;
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
+const AUTH_PARTITION = 'persist:ideal-auth';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -40,6 +41,45 @@ if (process.env.PORTABLE_EXECUTABLE_DIR) {
 
 let mainWindow = null;
 let staticServer = null;
+let authProtocolRegistered = false;
+
+function loadAuthDomain() {
+  try {
+    const raw = fs.readFileSync(
+      path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+      'utf8'
+    );
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.authDomain === 'string' && parsed.authDomain.trim()) {
+      return parsed.authDomain.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function resolveDistFile(pathname) {
+  let decodedPath = '/';
+  try {
+    decodedPath = decodeURIComponent(pathname || '/');
+  } catch {
+    decodedPath = '/';
+  }
+
+  const safeRelative = decodedPath.replace(/^\/+/, '');
+  let filePath = path.resolve(DIST_DIR, safeRelative || 'index.html');
+
+  if (filePath !== DIST_DIR && !filePath.startsWith(DIST_DIR + path.sep)) {
+    return null;
+  }
+
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    filePath = path.join(DIST_DIR, 'index.html');
+  }
+
+  return filePath;
+}
 
 function isAllowedAuthPopup(targetUrl) {
   if (!targetUrl || targetUrl === 'about:blank') return true;
@@ -61,28 +101,47 @@ function isAllowedAuthPopup(targetUrl) {
   }
 }
 
+function ensureAuthBridgeProtocol(authSession, authDomain) {
+  if (authProtocolRegistered || !authDomain) return;
+  authProtocolRegistered = true;
+
+  authSession.protocol.handle('https', async (request) => {
+    try {
+      const parsed = new URL(request.url);
+      if (parsed.hostname === authDomain && !parsed.pathname.startsWith('/__/')) {
+        const filePath = resolveDistFile(parsed.pathname);
+        if (!filePath) {
+          return new Response('Forbidden', { status: 403 });
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+        const data = fs.readFileSync(filePath);
+        return new Response(data, {
+          status: 200,
+          headers: { 'content-type': contentType },
+        });
+      }
+    } catch {
+      // fall through to network fetch
+    }
+
+    if (typeof authSession.fetch === 'function') {
+      return authSession.fetch(request, { bypassCustomProtocolHandlers: true });
+    }
+    return net.fetch(request, { bypassCustomProtocolHandlers: true });
+  });
+}
+
 function startStaticServer() {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const requestPath = (req.url || '/').split('?')[0];
-      let decodedPath = '/';
-      try {
-        decodedPath = decodeURIComponent(requestPath);
-      } catch {
-        decodedPath = '/';
-      }
+      const filePath = resolveDistFile(requestPath);
 
-      const safeRelative = decodedPath.replace(/^\/+/, '');
-      let filePath = path.resolve(DIST_DIR, safeRelative || 'index.html');
-
-      if (filePath !== DIST_DIR && !filePath.startsWith(DIST_DIR + path.sep)) {
+      if (!filePath) {
         res.writeHead(403);
         res.end('Forbidden');
         return;
-      }
-
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(DIST_DIR, 'index.html');
       }
 
       const ext = path.extname(filePath).toLowerCase();
@@ -119,6 +178,103 @@ function startStaticServer() {
   });
 }
 
+ipcMain.handle('ideal:google-signin', () => {
+  const authDomain = loadAuthDomain();
+  if (!authDomain) {
+    return { error: 'Configuração authDomain do Firebase não encontrada.' };
+  }
+
+  const authSession = session.fromPartition(AUTH_PARTITION);
+  ensureAuthBridgeProtocol(authSession, authDomain);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const authWindow = new BrowserWindow({
+      width: 520,
+      height: 680,
+      parent: mainWindow || undefined,
+      modal: Boolean(mainWindow),
+      title: 'Entrar com Google — IDEAL ÓTICA',
+      backgroundColor: '#0A0B0D',
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: AUTH_PARTITION,
+        preload: path.join(__dirname, 'auth-bridge-preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+
+    const cleanup = () => {
+      ipcMain.removeListener('ideal:google-auth-complete', onComplete);
+      ipcMain.removeListener('ideal:google-auth-fail', onFail);
+    };
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (!authWindow.isDestroyed()) {
+        authWindow.close();
+      }
+      resolve(result);
+    };
+
+    const onComplete = (_event, payload) => {
+      finish({
+        idToken: payload && typeof payload.idToken === 'string' ? payload.idToken : '',
+        accessToken:
+          payload && typeof payload.accessToken === 'string' ? payload.accessToken : '',
+      });
+    };
+
+    const onFail = (_event, message) => {
+      finish({
+        error: typeof message === 'string' && message ? message : 'Falha ao autenticar com Google.',
+      });
+    };
+
+    ipcMain.on('ideal:google-auth-complete', onComplete);
+    ipcMain.on('ideal:google-auth-fail', onFail);
+
+    authWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (isAllowedAuthPopup(url)) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 520,
+            height: 680,
+            autoHideMenuBar: true,
+            backgroundColor: '#0A0B0D',
+            webPreferences: {
+              partition: AUTH_PARTITION,
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
+      return { action: 'deny' };
+    });
+
+    authWindow.on('closed', () => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolve({ cancelled: true });
+      }
+    });
+
+    authWindow
+      .loadURL(`https://${authDomain}/?ideal_auth_bridge=1`)
+      .catch((err) => {
+        finish({ error: err instanceof Error ? err.message : String(err) });
+      });
+  });
+});
+
 async function createMainWindow() {
   const baseUrl = await startStaticServer();
   Menu.setApplicationMenu(null);
@@ -132,6 +288,7 @@ async function createMainWindow() {
     backgroundColor: '#0A0B0D',
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

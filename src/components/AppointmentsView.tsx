@@ -162,16 +162,16 @@ export const AppointmentsView: React.FC<Props> = ({
   };
 
   const modalInputClass =
-    'w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]';
+    'w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500';
 
   return (
     <div className="space-y-6 ideal-pop">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">
+          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
             Atendimentos e Fila de Exames
           </h1>
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-500">
             Organize exames de vista, recepção no balcão, ajustes de oficina e entregas.
           </p>
         </div>
@@ -179,7 +179,7 @@ export const AppointmentsView: React.FC<Props> = ({
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Novo Atendimento</span>
@@ -194,8 +194,8 @@ export const AppointmentsView: React.FC<Props> = ({
             onClick={() => setShowAllDates((v) => !v)}
             className={`px-3 py-2 text-xs font-medium rounded-lg border cursor-pointer ideal-pill-pop ${
               showAllDates
-                ? 'bg-[#FFD000]/15 border-[#FFD000]/45 text-[#FFD000] font-semibold'
-                : 'tech-surface border-white/15 text-slate-300'
+                ? 'bg-amber-50 border-amber-400 text-amber-800 font-semibold'
+                : 'tech-surface border-slate-300 text-slate-700 hover:bg-slate-50'
             }`}
           >
             {showAllDates ? 'Todas as datas' : 'Filtrando por dia'}
@@ -206,19 +206,19 @@ export const AppointmentsView: React.FC<Props> = ({
               type="date"
               value={filterDate}
               onChange={(e) => setFilterDate(e.target.value)}
-              className="px-3 py-1.5 text-xs font-mono bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+              className="px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
             />
           )}
         </div>
 
-        <div className="flex items-center gap-1 p-1 tech-surface border border-white/10 rounded-lg overflow-x-auto w-fit max-w-full">
+        <div className="flex items-center gap-1 p-1 tech-surface border border-slate-200 rounded-lg overflow-x-auto w-fit max-w-full">
           <button
             type="button"
             onClick={() => setStatusFilter('all')}
             className={`px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap border ideal-pill-pop ${
               statusFilter === 'all'
-                ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                : 'text-slate-400 hover:text-white border-transparent'
+                ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-transparent'
             }`}
           >
             Todos ({appointments.length})
@@ -231,8 +231,8 @@ export const AppointmentsView: React.FC<Props> = ({
                 onClick={() => setStatusFilter(st)}
                 className={`px-2.5 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap border ideal-pill-pop ${
                   statusFilter === st
-                    ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                    : 'text-slate-400 hover:text-white border-transparent'
+                    ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-transparent'
                 }`}
               >
                 {label}
@@ -243,57 +243,57 @@ export const AppointmentsView: React.FC<Props> = ({
       </div>
 
       {/* Lista de Atendimentos */}
-      <div className="tech-surface tech-reticle border border-white/10 rounded-xl overflow-hidden">
+      <div className="tech-surface tech-reticle border border-slate-200 rounded-xl overflow-hidden">
         {scoped.length === 0 ? (
           <div className="p-10 text-center space-y-3">
-            <CalendarClock className="w-8 h-8 text-slate-600 mx-auto" />
-            <p className="text-sm text-slate-400">
+            <CalendarClock className="w-8 h-8 text-slate-400 mx-auto" />
+            <p className="text-sm text-slate-500">
               Nenhum atendimento agendado nesta seleção.
             </p>
             <button
               type="button"
               onClick={openNew}
-              className="px-4 py-2 text-xs font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer"
             >
               Agendar primeiro atendimento
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-white/10">
+          <div className="divide-y divide-slate-200">
             {scoped.map((appt) => (
               <div
                 key={appt.id}
-                className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.03]"
+                className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50"
               >
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-mono font-semibold text-[#FFD000] tabular-nums">
+                    <span className="font-mono font-semibold text-amber-700 tabular-nums">
                       {formatDateBR(appt.date)} · {appt.time}
                     </span>
-                    <span className="text-slate-600">·</span>
-                    <span className="text-slate-200 font-medium">
+                    <span className="text-slate-300">·</span>
+                    <span className="text-slate-700 font-medium">
                       {APPOINTMENT_TYPE_LABELS[appt.serviceType]}
                     </span>
-                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-300">·</span>
                     <span
                       className={
                         appt.status === 'concluido'
-                          ? 'text-emerald-400 font-medium'
+                          ? 'text-emerald-700 font-medium'
                           : appt.status === 'cancelado'
                           ? 'text-slate-500'
                           : appt.status === 'em_atendimento'
-                          ? 'text-[#FFD000] font-medium'
-                          : 'text-amber-300 font-medium'
+                          ? 'text-amber-700 font-medium'
+                          : 'text-slate-700 font-medium'
                       }
                     >
                       {APPOINTMENT_STATUS_LABELS[appt.status]}
                     </span>
                   </div>
 
-                  <p className="text-base font-semibold text-white truncate">
+                  <p className="text-base font-semibold text-[#090B0E] truncate">
                     {appt.customerName}
                   </p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-500">
                     {appt.customerPhone || 'Sem telefone'}
                     {appt.staffName ? ` · Responsável: ${appt.staffName}` : ''}
                     {appt.notes ? ` · ${appt.notes}` : ''}
@@ -305,7 +305,7 @@ export const AppointmentsView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => updateStatus(appt, 'aguardando')}
-                      className="px-3 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/15 border border-amber-500/35 rounded-lg hover:bg-amber-500/25 cursor-pointer ideal-pill-pop"
+                      className="px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer ideal-pill-pop"
                     >
                       Chegou na loja
                     </button>
@@ -314,7 +314,7 @@ export const AppointmentsView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => updateStatus(appt, 'em_atendimento')}
-                      className="px-3 py-1.5 text-xs font-medium text-[#FFD000] bg-[#FFD000]/15 border border-[#FFD000]/40 rounded-lg hover:bg-[#FFD000]/25 cursor-pointer ideal-pill-pop"
+                      className="px-3 py-1.5 text-xs font-medium text-[#090B0E] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 cursor-pointer ideal-pill-pop"
                     >
                       Atender agora
                     </button>
@@ -323,7 +323,7 @@ export const AppointmentsView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => updateStatus(appt, 'concluido')}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 rounded-lg hover:bg-emerald-500/25 cursor-pointer ideal-pill-pop"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer ideal-pill-pop"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Concluir</span>
@@ -332,7 +332,7 @@ export const AppointmentsView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => handleConvertToOS(appt)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer"
                   >
                     <ClipboardList className="w-3.5 h-3.5" />
                     <span>Abrir OS</span>
@@ -345,7 +345,7 @@ export const AppointmentsView: React.FC<Props> = ({
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-2 text-emerald-400 border border-white/15 rounded-lg hover:border-emerald-500/40 ideal-pill-pop"
+                      className="p-2 text-emerald-600 bg-white border border-slate-300 rounded-lg hover:border-emerald-300 hover:bg-emerald-50 ideal-pill-pop"
                       title="Confirmar via WhatsApp"
                     >
                       <MessageCircle className="w-4 h-4" />
@@ -359,16 +359,16 @@ export const AppointmentsView: React.FC<Props> = ({
       </div>
 
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="tech-surface tech-reticle border border-white/15 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-lg font-bold text-[#090B0E]">
                 Novo Atendimento / Exame de Vista
               </h3>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -376,7 +376,7 @@ export const AppointmentsView: React.FC<Props> = ({
 
             <form onSubmit={handleSave} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   Selecionar cliente já cadastrado (opcional)
                 </label>
                 <select
@@ -395,7 +395,7 @@ export const AppointmentsView: React.FC<Props> = ({
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Nome do cliente *
                   </label>
                   <input
@@ -407,7 +407,7 @@ export const AppointmentsView: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     WhatsApp
                   </label>
                   <input
@@ -419,7 +419,7 @@ export const AppointmentsView: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Tipo de atendimento
                   </label>
                   <select
@@ -435,7 +435,7 @@ export const AppointmentsView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Profissional / Vendedor
                   </label>
                   <select
@@ -454,7 +454,7 @@ export const AppointmentsView: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Data *
                   </label>
                   <input
@@ -466,7 +466,7 @@ export const AppointmentsView: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Horário *
                   </label>
                   <input
@@ -480,7 +480,7 @@ export const AppointmentsView: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   Observações
                 </label>
                 <textarea
@@ -496,14 +496,14 @@ export const AppointmentsView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
+                  className="px-4 py-2 text-sm text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg disabled:opacity-60 cursor-pointer"
                 >
                   {saving ? 'Salvando...' : 'Agendar Atendimento'}
                 </button>

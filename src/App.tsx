@@ -8,31 +8,27 @@ import {
   where,
 } from 'firebase/firestore';
 import {
-  BarChart3,
   BellRing,
   CalendarClock,
-  ChevronDown,
-  ChevronUp,
   ClipboardList,
   ClipboardPlus,
-  HeartHandshake,
-  Kanban,
+  Eye,
+  Film,
   LayoutDashboard,
   LogOut,
-  Megaphone,
   Menu,
   Package,
   Percent,
   Plus,
-  ReceiptText,
   ScanLine,
+  Search,
   Settings,
   ShoppingCart,
-  TrendingUp,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
 import { ToastProvider } from './lib/toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -52,13 +48,19 @@ import { PostSaleView } from './components/PostSaleView';
 import { MarketingView } from './components/MarketingView';
 import { ReportsView } from './components/ReportsView';
 import { NewOrderWorkbench } from './components/NewOrderWorkbench';
+import { OpticalShowcaseView } from './components/OpticalShowcaseView';
 import { IdealBrandMark } from './components/IdealBrandMark';
+import { SystemIntroVideo } from './components/SystemIntroVideo';
 import {
   Appointment,
+  AuditActionType,
+  AuditLogEntry,
   BillingRule,
+  CashRegisterSession,
   Customer,
   CustomerDocument,
   Installment,
+  PayableBill,
   PostSaleFollowup,
   Prescription,
   Product,
@@ -71,29 +73,32 @@ import {
   StaffGoal,
   StaffMember,
   StoreUnit,
+  formatBRL,
+  makeSafeId,
 } from './types/optical';
 
 export const BRAND_LOGO_URL =
-  '/assets/aistudio/WhatsApp_Image_2026-12-16_at_22.21.41_5755ed45.jpeg';
+  '/assets/aistudio/Gemini_Generated_Image_8fcb827af480ce7d_e362f12e.jpeg';
 
 type NavTab =
+  | 'dashboard'
   | 'lancar_os'
-  | 'pdv'
-  | 'bip'
   | 'os'
   | 'pedidos'
   | 'etapas'
+  | 'pdv'
+  | 'bip'
+  | 'financeiro'
   | 'clientes'
+  | 'demonstrador'
   | 'atendimentos'
-  | 'metas'
   | 'pos_venda'
+  | 'cobrancas'
   | 'estoque'
+  | 'metas'
+  | 'relatorios'
   | 'promocoes'
   | 'marketing'
-  | 'dashboard'
-  | 'relatorios'
-  | 'financeiro'
-  | 'cobrancas'
   | 'config';
 
 interface NavItem {
@@ -102,58 +107,56 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const CORE_NAV_ITEMS: NavItem[] = [
-  { id: 'lancar_os', label: 'Lançar Pedido (O.S.)', icon: ClipboardPlus },
-  { id: 'pdv', label: 'Caixa e Clientes', icon: ShoppingCart },
-  { id: 'bip', label: 'Ler Código (Bip)', icon: ScanLine },
-  { id: 'os', label: 'Acompanhar O.S.', icon: ClipboardList },
-  { id: 'clientes', label: 'Clientes e Receitas', icon: Users },
-  { id: 'estoque', label: 'Produtos / Estoque', icon: Package },
+interface NavSection {
+  title: string;
+  items: NavItem[];
+}
+
+const NAV_SECTIONS: NavSection[] = [
+  {
+    title: 'Operação',
+    items: [
+      { id: 'lancar_os', label: 'Vendas / Nova O.S.', icon: ClipboardPlus },
+      { id: 'os', label: 'Ordens de Serviço', icon: ClipboardList },
+      { id: 'pdv', label: 'Caixa (PDV)', icon: ShoppingCart },
+      { id: 'clientes', label: 'Clientes', icon: Users },
+    ],
+  },
+  {
+    title: 'Atendimento',
+    items: [
+      { id: 'demonstrador', label: 'Demonstrador de Lentes', icon: Eye },
+      { id: 'atendimentos', label: 'Agenda e Pós-Venda', icon: CalendarClock },
+      { id: 'cobrancas', label: 'Cobranças WhatsApp', icon: BellRing },
+    ],
+  },
+  {
+    title: 'Estoque',
+    items: [
+      { id: 'estoque', label: 'Produtos e Estoque', icon: Package },
+      { id: 'bip', label: 'Leitor Bip', icon: ScanLine },
+    ],
+  },
+  {
+    title: 'Gestão',
+    items: [
+      { id: 'dashboard', label: 'Visão Geral', icon: LayoutDashboard },
+      { id: 'financeiro', label: 'Financeiro e Carnê', icon: Wallet },
+      { id: 'promocoes', label: 'Promoções e Marketing', icon: Percent },
+      { id: 'config', label: 'Lojas e Equipe', icon: Settings },
+    ],
+  },
 ];
 
-const MORE_NAV_ITEMS: NavItem[] = [
-  { id: 'pedidos', label: 'Lista de Pedidos', icon: ReceiptText },
-  { id: 'etapas', label: 'Etapas da Montagem', icon: Kanban },
-  { id: 'atendimentos', label: 'Agenda / Exames', icon: CalendarClock },
-  { id: 'pos_venda', label: 'Pós-Venda', icon: HeartHandshake },
-  { id: 'financeiro', label: 'Financeiro / Comissões', icon: Wallet },
-  { id: 'cobrancas', label: 'Cobranças', icon: BellRing },
-  { id: 'metas', label: 'Metas da Loja', icon: TrendingUp },
-  { id: 'promocoes', label: 'Promoções', icon: Percent },
-  { id: 'marketing', label: 'Marketing', icon: Megaphone },
-  { id: 'dashboard', label: 'Painel de Resumo', icon: LayoutDashboard },
-  { id: 'relatorios', label: 'Relatórios', icon: BarChart3 },
-  { id: 'config', label: 'Lojas e Equipe', icon: Settings },
-];
-
-const NAV_ITEMS = [...CORE_NAV_ITEMS, ...MORE_NAV_ITEMS];
-
-const BrandLogoBanner: React.FC<{ shopName: string; compact?: boolean }> = ({
-  shopName,
-  compact = false,
-}) => {
-  const [failed, setFailed] = useState(false);
-
-  if (failed) {
-    return <IdealBrandMark shopName={shopName} compact={compact} showRays />;
+function isNavItemActive(itemId: NavTab, current: NavTab): boolean {
+  if (itemId === 'os') return current === 'os' || current === 'pedidos' || current === 'etapas';
+  if (itemId === 'atendimentos') return current === 'atendimentos' || current === 'pos_venda';
+  if (itemId === 'dashboard') {
+    return current === 'dashboard' || current === 'metas' || current === 'relatorios';
   }
-
-  return (
-    <div
-      className={`w-full rounded-xl bg-[#FFD000] border border-[#FFE97A]/70 shadow-[0_6px_18px_-8px_rgba(255,208,0,0.4)] overflow-hidden flex items-center justify-center ${
-        compact ? 'h-10 px-1.5 py-0.5' : 'h-12 px-2 py-1'
-      }`}
-    >
-      <img
-        src={BRAND_LOGO_URL}
-        alt={`Logomarca ${shopName}`}
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="w-full h-full object-contain"
-      />
-    </div>
-  );
-};
+  if (itemId === 'promocoes') return current === 'promocoes' || current === 'marketing';
+  return current === itemId;
+}
 
 function MainWorkspace() {
   const [authReady, setAuthReady] = useState(false);
@@ -176,12 +179,26 @@ function MainWorkspace() {
   const [salesGoals, setSalesGoals] = useState<SalesGoal[]>([]);
   const [staffGoals, setStaffGoals] = useState<StaffGoal[]>([]);
   const [postSales, setPostSales] = useState<PostSaleFollowup[]>([]);
+  const [cashRegisters, setCashRegisters] = useState<CashRegisterSession[]>([]);
+  const [payables, setPayables] = useState<PayableBill[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('lancar_os');
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [activeStoreId, setActiveStoreId] = useState<string>('all');
   const [activeStaffId, setActiveStaffId] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [showMoreMenu, setShowMoreMenu] = useState(false);
+
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('ideal_intro_seen') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [manualReplayIntro, setManualReplayIntro] = useState(false);
+  const [introExiting, setIntroExiting] = useState(false);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+  const [quickSearchQuery, setQuickSearchQuery] = useState('');
 
   const [prefillOrder, setPrefillOrder] = useState<{
     customer: Customer;
@@ -222,8 +239,9 @@ function MainWorkspace() {
         }
         setShopLoading(false);
       },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'shops');
+      (err) => {
+        setShopLoading(false);
+        handleFirestoreError(err, OperationType.LIST, 'shops');
       }
     );
     return unsub;
@@ -232,61 +250,120 @@ function MainWorkspace() {
   const shopId = shop?.id;
 
   useEffect(() => {
-    if (!authReady || !uid || !shopId) return;
+    if (!shopId || !uid) return;
 
-    const subscribe = <T extends { id: string }>(
-      subName: string,
+    const subscribeCol = <T extends { id: string }>(
+      colName: string,
       setter: React.Dispatch<React.SetStateAction<T[]>>,
-      maxDocs = 100
+      sortField?: string
     ) => {
-      const path = `shops/${shopId}/${subName}`;
-      const q = query(collection(db, path), where('ownerId', '==', uid), limit(maxDocs));
+      const colQuery = query(
+        collection(db, 'shops', shopId, colName),
+        where('ownerId', '==', uid),
+        limit(500)
+      );
       return onSnapshot(
-        q,
+        colQuery,
         (snap) => {
-          setter(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T));
+          const list = snap.docs.map(
+            (d) =>
+              ({
+                id: d.id,
+                ...(d.data() as Omit<T, 'id'>),
+              }) as T
+          );
+          if (sortField) {
+            list.sort((a, b) => {
+              const av = (a as Record<string, unknown>)[sortField];
+              const bv = (b as Record<string, unknown>)[sortField];
+              const at = (av as { seconds?: number } | undefined)?.seconds || 0;
+              const bt = (bv as { seconds?: number } | undefined)?.seconds || 0;
+              return bt - at;
+            });
+          }
+          setter(list);
         },
-        (error) => {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        (err) => handleFirestoreError(err, OperationType.LIST, `shops/${shopId}/${colName}`)
       );
     };
 
     const unsubs = [
-      subscribe<StoreUnit>('stores', setStores, 25),
-      subscribe<StaffMember>('staff', setStaff, 50),
-      subscribe<Customer>('customers', setCustomers, 100),
-      subscribe<CustomerDocument>('customerDocuments', setCustomerDocuments, 100),
-      subscribe<Prescription>('prescriptions', setPrescriptions, 100),
-      subscribe<ServiceOrder>('serviceOrders', setOrders, 100),
-      subscribe<Product>('products', setProducts, 100),
-      subscribe<Sale>('sales', setSales, 100),
-      subscribe<Installment>('installments', setInstallments, 100),
-      subscribe<BillingRule>('billingRules', setBillingRules, 50),
-      subscribe<Promotion>('promotions', setPromotions, 50),
-      subscribe<Appointment>('appointments', setAppointments, 100),
-      subscribe<SalesGoal>('salesGoals', setSalesGoals, 25),
-      subscribe<StaffGoal>('staffGoals', setStaffGoals, 100),
-      subscribe<PostSaleFollowup>('postSales', setPostSales, 100),
+      subscribeCol<StoreUnit>('stores', setStores),
+      subscribeCol<StaffMember>('staff', setStaff),
+      subscribeCol<Customer>('customers', setCustomers, 'createdAt'),
+      subscribeCol<CustomerDocument>('customerDocuments', setCustomerDocuments, 'createdAt'),
+      subscribeCol<Prescription>('prescriptions', setPrescriptions, 'createdAt'),
+      subscribeCol<ServiceOrder>('serviceOrders', setOrders, 'createdAt'),
+      subscribeCol<Product>('products', setProducts, 'createdAt'),
+      subscribeCol<Sale>('sales', setSales, 'createdAt'),
+      subscribeCol<Installment>('installments', setInstallments),
+      subscribeCol<BillingRule>('billingRules', setBillingRules),
+      subscribeCol<Promotion>('promotions', setPromotions, 'createdAt'),
+      subscribeCol<Appointment>('appointments', setAppointments),
+      subscribeCol<SalesGoal>('salesGoals', setSalesGoals),
+      subscribeCol<StaffGoal>('staffGoals', setStaffGoals),
+      subscribeCol<PostSaleFollowup>('postSales', setPostSales),
+      subscribeCol<CashRegisterSession>('cashRegisters', setCashRegisters, 'createdAt'),
+      subscribeCol<PayableBill>('payables', setPayables, 'createdAt'),
+      subscribeCol<AuditLogEntry>('auditLogs', setAuditLogs, 'createdAt'),
     ];
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, uid, shopId]);
+  }, [shopId, uid]);
 
   useEffect(() => {
     if (staff.length > 0 && !activeStaffId) {
-      setActiveStaffId(staff[0].id);
+      const firstActive = staff.find((s) => s.active) || staff[0];
+      if (firstActive) setActiveStaffId(firstActive.id);
     }
   }, [staff, activeStaffId]);
 
-  if (!authReady) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickSearch((prev) => !prev);
+        return;
+      }
+      if (e.key === '/' && !isInput && !showIntro) {
+        e.preventDefault();
+        setShowQuickSearch(true);
+        return;
+      }
+      if (e.key === 'Escape' && showQuickSearch) {
+        setShowQuickSearch(false);
+        return;
+      }
+      if (e.key === 'F2' && !showIntro) {
+        e.preventDefault();
+        setActiveTab('pdv');
+        return;
+      }
+      if (e.key === 'F4' && !showIntro) {
+        e.preventDefault();
+        setActiveTab('lancar_os');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showQuickSearch, showIntro]);
+
+  if (!authReady || shopLoading) {
     return (
       <div className="min-h-screen tech-canvas flex items-center justify-center">
-        <div className="space-y-3 text-center ideal-pop">
-          <div className="w-8 h-8 border-2 border-[#FFD000] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm text-slate-400">Carregando sistema...</p>
+        <div className="bg-white border border-slate-200 rounded-xl px-6 py-5 flex items-center gap-3 shadow-sm">
+          <div className="w-4 h-4 border-2 border-[#FFD000] border-t-[#090B0E] rounded-full animate-spin" />
+          <p className="text-sm font-medium text-slate-700">Carregando sistema...</p>
         </div>
       </div>
     );
@@ -294,17 +371,6 @@ function MainWorkspace() {
 
   if (!user) {
     return <LoginScreen />;
-  }
-
-  if (shopLoading) {
-    return (
-      <div className="min-h-screen tech-canvas flex items-center justify-center">
-        <div className="space-y-3 text-center ideal-pop">
-          <div className="w-8 h-8 border-2 border-[#FFD000] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm text-slate-400">Sincronizando dados da ótica...</p>
-        </div>
-      </div>
-    );
   }
 
   if (!shop) {
@@ -317,98 +383,152 @@ function MainWorkspace() {
   }
 
   const activeStaff = staff.find((s) => s.id === activeStaffId);
+  const currentHeaderTitle =
+    NAV_SECTIONS.flatMap((s) => s.items).find((i) => isNavItemActive(i.id, activeTab))?.label ||
+    'Visão Geral';
+
+  const logAuditEvent = async (params: {
+    action: AuditActionType;
+    targetType: string;
+    targetLabel: string;
+    details: string;
+    storeId?: string;
+  }) => {
+    if (!shop || !user) return;
+    const storeIdToSave =
+      params.storeId && params.storeId !== 'all'
+        ? params.storeId
+        : activeStoreId !== 'all'
+        ? activeStoreId
+        : stores[0]?.id || 'store_matriz';
+    const actorName = (activeStaff?.name || user.displayName || user.email || 'Operador').slice(0, 80);
+    const actorRole = (activeStaff ? ROLE_LABELS[activeStaff.role] : 'Gerente').slice(0, 40);
+    const id = makeSafeId('aud');
+    try {
+      await setDoc(doc(db, 'shops', shop.id, 'auditLogs', id), {
+        ownerId: user.uid,
+        storeId: storeIdToSave,
+        action: params.action,
+        actorName,
+        actorRole,
+        targetType: params.targetType.slice(0, 40),
+        targetLabel: params.targetLabel.slice(0, 120),
+        details: params.details.slice(0, 400),
+        createdAtISO: new Date().toISOString().slice(0, 19),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `shops/${shop.id}/auditLogs`);
+    }
+  };
+
+  const quickQuery = quickSearchQuery.trim().toLowerCase();
+  const quickCustomers = quickQuery
+    ? customers
+        .filter(
+          (c) =>
+            c.name.toLowerCase().includes(quickQuery) ||
+            c.phone.toLowerCase().includes(quickQuery) ||
+            (c.cpf || '').toLowerCase().includes(quickQuery)
+        )
+        .slice(0, 4)
+    : [];
+  const quickOrders = quickQuery
+    ? orders
+        .filter(
+          (o) =>
+            o.orderNumber.toLowerCase().includes(quickQuery) ||
+            o.customerName.toLowerCase().includes(quickQuery) ||
+            o.frameDescription.toLowerCase().includes(quickQuery)
+        )
+        .slice(0, 4)
+    : [];
+  const quickProducts = quickQuery
+    ? products
+        .filter(
+          (p) =>
+            p.name.toLowerCase().includes(quickQuery) ||
+            p.sku.toLowerCase().includes(quickQuery) ||
+            p.barcode.toLowerCase().includes(quickQuery)
+        )
+        .slice(0, 4)
+    : [];
+
+  const workspaceTransitionClass = showIntro
+    ? introExiting
+      ? 'ideal-system-enter'
+      : 'opacity-0 pointer-events-none'
+    : '';
 
   return (
-    <div className="min-h-screen tech-canvas text-slate-100 flex">
-      {/* Sidebar Desktop */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 tech-sidebar border-r border-white/10 no-print">
-        <div className="p-3.5 border-b border-white/10">
-          <BrandLogoBanner shopName={shop.name} />
+    <div className="min-h-screen tech-canvas text-slate-900 flex">
+      {showIntro && (
+        <SystemIntroVideo
+          manualReplay={manualReplayIntro}
+          onTransitionStart={() => setIntroExiting(true)}
+          onFinish={() => {
+            try {
+              sessionStorage.setItem('ideal_intro_seen', '1');
+            } catch {
+              // Ignore storage block
+            }
+            setShowIntro(false);
+            setManualReplayIntro(false);
+            setIntroExiting(false);
+          }}
+        />
+      )}
+
+      {/* Sidebar Obsidian Ideal */}
+      <aside className={`hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 tech-sidebar no-print ${workspaceTransitionClass}`}>
+        <div className="px-4 py-4 border-b border-white/10">
+          <IdealBrandMark shopName={shop.name} variant="navy" />
         </div>
 
-        <nav aria-label="Menu principal" className="flex-1 p-3 space-y-1.5 overflow-y-auto">
-          <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Dia a dia
-          </p>
-          {CORE_NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`w-full min-h-[42px] flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium ideal-pill-pop cursor-pointer whitespace-nowrap border ${
-                  active
-                    ? 'bg-[#FFD000]/12 text-[#FFD000] border-[#FFD000]/45 font-semibold shadow-[0_0_18px_-8px_rgba(255,208,0,0.45)]'
-                    : 'text-slate-300 border-transparent hover:bg-white/[0.05] hover:text-white'
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    active ? 'text-[#FFD000]' : 'text-slate-500'
-                  }`}
-                />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-
-          <div className="pt-3 border-t border-white/10 mt-3 space-y-1">
-            <button
-              type="button"
-              onClick={() => setShowMoreMenu((v) => !v)}
-              className="w-full min-h-[38px] flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-white/[0.04] cursor-pointer"
-            >
-              <span>Mais ferramentas</span>
-              {showMoreMenu || MORE_NAV_ITEMS.some((i) => i.id === activeTab) ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-
-            {(showMoreMenu || MORE_NAV_ITEMS.some((i) => i.id === activeTab)) && (
-              <div className="space-y-1 pt-1">
-                {MORE_NAV_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      aria-current={active ? 'page' : undefined}
-                      className={`w-full min-h-[38px] flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium ideal-pill-pop cursor-pointer whitespace-nowrap border ${
-                        active
-                          ? 'bg-[#FFD000]/12 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                          : 'text-slate-400 border-transparent hover:bg-white/[0.05] hover:text-white'
+        <nav aria-label="Menu principal" className="flex-1 px-3 py-3 space-y-4 overflow-y-auto">
+          {NAV_SECTIONS.map((section) => (
+            <div key={section.title} className="space-y-1">
+              <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#FFD000]/90">
+                {section.title}
+              </p>
+              {section.items.map((item) => {
+                const Icon = item.icon;
+                const active = isNavItemActive(item.id, activeTab);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full min-h-[36px] flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] font-medium ideal-pill-pop cursor-pointer whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-[#FFD000] text-[#090B0E] font-semibold shadow-sm'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? 'text-[#090B0E]' : 'text-slate-400'
                       }`}
-                    >
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          active ? 'text-[#FFD000]' : 'text-slate-500'
-                        }`}
-                      />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="p-4 border-t border-white/10 space-y-3 bg-[#090B0E]/80">
+        <div className="p-4 border-t border-white/10 space-y-2.5 bg-[#050608]/85">
           <div className="text-xs">
-            <p className="font-semibold text-slate-100 truncate">{user.displayName || user.email}</p>
-            <p className="text-slate-400 truncate">{user.email}</p>
+            <p className="font-semibold text-white truncate">{user.displayName || user.email}</p>
+            <p className="text-slate-400 truncate text-[11px]">{user.email}</p>
           </div>
           <button
             type="button"
             onClick={() => signOut(auth)}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.04] border border-white/10 rounded-lg hover:bg-white/[0.09] hover:border-white/20 cursor-pointer ideal-pill-pop"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/[0.06] border border-white/10 rounded-lg hover:bg-white/[0.12] cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sair da conta</span>
@@ -420,14 +540,12 @@ function MainWorkspace() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-68 max-w-full tech-sidebar h-full flex flex-col border-r border-white/10 shadow-2xl ideal-pop">
-            <div className="p-3 flex items-center gap-2 border-b border-white/10">
-              <div className="flex-1 min-w-0">
-                <BrandLogoBanner shopName={shop.name} compact />
-              </div>
+          <aside className="relative w-68 max-w-full tech-sidebar h-full flex flex-col shadow-2xl ideal-pop">
+            <div className="px-4 py-3.5 flex items-center justify-between gap-2 border-b border-white/10">
+              <IdealBrandMark shopName={shop.name} compact variant="navy" />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -437,74 +555,46 @@ function MainWorkspace() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav aria-label="Menu mobile" className="flex-1 p-3 space-y-1.5 overflow-y-auto">
-              <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                Dia a dia
-              </p>
-              {CORE_NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full min-h-[44px] flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium border ideal-pill-pop ${
-                      active
-                        ? 'bg-[#FFD000]/12 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                        : 'text-slate-300 border-transparent hover:bg-white/[0.05] hover:text-white'
-                    }`}
-                  >
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        active ? 'text-[#FFD000]' : 'text-slate-500'
-                      }`}
-                    />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-
-              <div className="pt-3 border-t border-white/10 mt-3 space-y-1">
-                <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  Mais ferramentas
-                </p>
-                {MORE_NAV_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full min-h-[40px] flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium border ideal-pill-pop ${
-                        active
-                          ? 'bg-[#FFD000]/12 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                          : 'text-slate-400 border-transparent hover:bg-white/[0.05] hover:text-white'
-                      }`}
-                    >
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          active ? 'text-[#FFD000]' : 'text-slate-500'
+            <nav aria-label="Menu mobile" className="flex-1 p-3 space-y-4 overflow-y-auto">
+              {NAV_SECTIONS.map((section) => (
+                <div key={section.title} className="space-y-1">
+                  <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#FFD000]/90">
+                    {section.title}
+                  </p>
+                  {section.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = isNavItemActive(item.id, activeTab);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full min-h-[40px] flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium ${
+                          active
+                            ? 'bg-[#FFD000] text-[#090B0E] font-semibold'
+                            : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                         }`}
-                      />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                      >
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            active ? 'text-[#090B0E]' : 'text-slate-400'
+                          }`}
+                        />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
             <div className="p-4 border-t border-white/10">
               <button
                 type="button"
                 onClick={() => signOut(auth)}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.04] border border-white/10 rounded-lg hover:bg-white/[0.09]"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-white/[0.06] border border-white/10 rounded-lg hover:bg-white/[0.12]"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sair</span>
@@ -514,36 +604,61 @@ function MainWorkspace() {
         </div>
       )}
 
-      {/* Área Principal */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 pb-16 md:pb-0">
+      {/* Área Principal Clara */}
+      <div className={`flex-1 lg:pl-64 flex flex-col min-w-0 pb-16 md:pb-0 ${workspaceTransitionClass}`}>
         {/* Top Header */}
-        <header className="h-14 sm:h-16 tech-header border-b border-white/10 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 no-print backdrop-blur-md">
+        <header className="h-14 sm:h-16 tech-header px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 no-print backdrop-blur-md">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 text-slate-300 hover:text-[#FFD000] rounded-lg border border-white/10 bg-white/[0.04]"
+              className="lg:hidden p-2 text-slate-600 hover:text-[#090B0E] rounded-lg border border-slate-200 bg-white"
               aria-label="Abrir menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="lg:hidden w-32 shrink-0">
-              <BrandLogoBanner shopName={shop.name} compact />
+            <div className="lg:hidden shrink-0">
+              <IdealBrandMark shopName={shop.name} compact variant="light" />
             </div>
-            <span className="text-sm font-semibold text-slate-100 truncate">
-              {NAV_ITEMS.find((i) => i.id === activeTab)?.label}
+            <span className="hidden sm:inline text-sm font-semibold text-[#090B0E] truncate">
+              {currentHeaderTitle}
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowQuickSearch(true)}
+              title="Busca instantânea por CPF, cliente, O.S. ou código de barras (Ctrl+K)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 hover:text-[#090B0E] cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Buscar</span>
+              <span className="hidden sm:inline font-mono text-[10px] text-slate-400">Ctrl+K</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIntroExiting(false);
+                setManualReplayIntro(true);
+                setShowIntro(true);
+              }}
+              title="Assistir vídeo de abertura do sistema"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-[#090B0E] cursor-pointer"
+            >
+              <Film className="w-3.5 h-3.5 text-amber-600" />
+              <span className="hidden 2xl:inline">Abertura</span>
+            </button>
+
             {stores.length > 1 ? (
               <select
                 value={activeStoreId}
                 onChange={(e) => setActiveStoreId(e.target.value)}
                 aria-label="Selecionar unidade"
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-100 bg-[#14171D] border border-white/15 rounded-lg max-w-[155px] focus:outline-none focus:border-[#FFD000]"
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg max-w-[145px] focus:outline-none focus:border-[#090B0E]"
               >
-                <option value="all">Todas as unidades ({stores.length})</option>
+                <option value="all">Todas unidades ({stores.length})</option>
                 {stores.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -551,7 +666,7 @@ function MainWorkspace() {
                 ))}
               </select>
             ) : (
-              <span className="hidden sm:inline text-xs font-medium text-slate-400 whitespace-nowrap">
+              <span className="hidden md:inline text-xs font-medium text-slate-500 whitespace-nowrap">
                 {stores[0]?.name || shop.name}
               </span>
             )}
@@ -561,7 +676,7 @@ function MainWorkspace() {
                 value={activeStaffId}
                 onChange={(e) => setActiveStaffId(e.target.value)}
                 aria-label="Operador ativo"
-                className="px-2 py-1.5 text-xs font-medium text-slate-100 bg-[#14171D] border border-white/15 rounded-lg max-w-[125px] sm:max-w-[165px] focus:outline-none focus:border-[#FFD000]"
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg max-w-[130px] sm:max-w-[165px] focus:outline-none focus:border-[#090B0E]"
               >
                 {staff
                   .filter((m) => m.active)
@@ -577,10 +692,11 @@ function MainWorkspace() {
               <button
                 type="button"
                 onClick={() => setActiveTab('lancar_os')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0B0D10] tech-btn-gold rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                title="Atalho F4"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Nova OS</span>
+                <span>Nova O.S.</span>
               </button>
             )}
           </div>
@@ -602,6 +718,7 @@ function MainWorkspace() {
               isHomeView
               onCancel={() => setActiveTab('os')}
               onCreated={() => {}}
+              onLogAudit={logAuditEvent}
               onSendCreatedToPOS={(order) => {
                 setPrefillPOS(order);
                 setActiveTab('pdv');
@@ -610,17 +727,74 @@ function MainWorkspace() {
             />
           )}
 
-          {activeTab === 'dashboard' && (
-            <DashboardView
-              orders={orders}
-              products={products}
-              sales={sales}
-              customers={customers}
-              installments={installments}
-              activeStoreId={activeStoreId}
-              onNavigate={(tab) => setActiveTab(tab)}
-              onOpenNewOS={() => setActiveTab('lancar_os')}
-            />
+          {(activeTab === 'dashboard' || activeTab === 'metas' || activeTab === 'relatorios') && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg w-fit overflow-x-auto max-w-full no-print">
+                {(
+                  [
+                    { id: 'dashboard', label: 'Visão Geral' },
+                    { id: 'metas', label: 'Metas da Loja' },
+                    { id: 'relatorios', label: 'Relatórios' },
+                  ] as { id: NavTab; label: string }[]
+                ).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setActiveTab(sub.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
+                      activeTab === sub.id
+                        ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  orders={orders}
+                  products={products}
+                  sales={sales}
+                  customers={customers}
+                  prescriptions={prescriptions}
+                  installments={installments}
+                  salesGoals={salesGoals}
+                  activeStoreId={activeStoreId}
+                  onNavigate={(tab) => setActiveTab(tab)}
+                  onOpenNewOS={() => setActiveTab('lancar_os')}
+                />
+              )}
+
+              {activeTab === 'metas' && (
+                <GoalsView
+                  uid={user.uid}
+                  shop={shop}
+                  stores={stores}
+                  staff={staff}
+                  sales={sales}
+                  salesGoals={salesGoals}
+                  staffGoals={staffGoals}
+                  activeStoreId={activeStoreId}
+                />
+              )}
+
+              {activeTab === 'relatorios' && (
+                <ReportsView
+                  shop={shop}
+                  sales={sales}
+                  orders={orders}
+                  products={products}
+                  installments={installments}
+                  activeStoreId={activeStoreId}
+                />
+              )}
+            </div>
+          )}
+
+          {activeTab === 'demonstrador' && (
+            <OpticalShowcaseView onStartOrder={() => setActiveTab('lancar_os')} />
           )}
 
           {activeTab === 'clientes' && (
@@ -659,6 +833,7 @@ function MainWorkspace() {
               prefillOrder={prefillOrder}
               openNewWorkbenchSignal={openNewOSSignal}
               onClearPrefill={() => setPrefillOrder(null)}
+              onLogAudit={logAuditEvent}
               onSendOrderToPOS={(order) => {
                 setPrefillPOS(order);
                 setActiveTab('pdv');
@@ -672,84 +847,116 @@ function MainWorkspace() {
               shop={shop}
               stores={stores}
               products={products}
-              activeStoreId={activeStoreId}
-            />
-          )}
-
-          {activeTab === 'promocoes' && (
-            <PromotionsView
-              uid={user.uid}
-              shop={shop}
-              promotions={promotions}
-              onApplyInPDV={(promo) => {
-                setPrefillPromo(promo);
-                setActiveTab('pdv');
-              }}
-            />
-          )}
-
-          {activeTab === 'atendimentos' && (
-            <AppointmentsView
-              uid={user.uid}
-              shop={shop}
-              stores={stores}
-              staff={staff}
-              customers={customers}
-              appointments={appointments}
-              activeStoreId={activeStoreId}
-              onStartOSForCustomer={(customer) => {
-                const latestRx = prescriptions.find((rx) => rx.customerId === customer.id);
-                setPrefillOrder({ customer, prescription: latestRx });
-                setActiveTab('os');
-              }}
-            />
-          )}
-
-          {activeTab === 'metas' && (
-            <GoalsView
-              uid={user.uid}
-              shop={shop}
-              stores={stores}
-              staff={staff}
-              sales={sales}
-              salesGoals={salesGoals}
-              staffGoals={staffGoals}
-              activeStoreId={activeStoreId}
-            />
-          )}
-
-          {activeTab === 'pos_venda' && (
-            <PostSaleView
-              uid={user.uid}
-              shop={shop}
-              stores={stores}
-              customers={customers}
               orders={orders}
-              postSales={postSales}
-              activeStoreId={activeStoreId}
-            />
-          )}
-
-          {activeTab === 'marketing' && (
-            <MarketingView
-              shop={shop}
-              customers={customers}
-              promotions={promotions}
-              activeStoreId={activeStoreId}
-              onOpenPromotions={() => setActiveTab('promocoes')}
-              onOpenAppointments={() => setActiveTab('atendimentos')}
-            />
-          )}
-
-          {activeTab === 'relatorios' && (
-            <ReportsView
-              shop={shop}
               sales={sales}
-              orders={orders}
-              products={products}
-              installments={installments}
+              activeStaff={activeStaff}
               activeStoreId={activeStoreId}
+              onLogAudit={logAuditEvent}
             />
+          )}
+
+          {(activeTab === 'promocoes' || activeTab === 'marketing') && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg w-fit overflow-x-auto max-w-full no-print">
+                {(
+                  [
+                    { id: 'promocoes', label: 'Promoções e Combos' },
+                    { id: 'marketing', label: 'Campanhas WhatsApp' },
+                  ] as { id: NavTab; label: string }[]
+                ).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setActiveTab(sub.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
+                      activeTab === sub.id
+                        ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+
+              {activeTab === 'promocoes' && (
+                <PromotionsView
+                  uid={user.uid}
+                  shop={shop}
+                  promotions={promotions}
+                  onApplyInPDV={(promo) => {
+                    setPrefillPromo(promo);
+                    setActiveTab('pdv');
+                  }}
+                />
+              )}
+
+              {activeTab === 'marketing' && (
+                <MarketingView
+                  shop={shop}
+                  customers={customers}
+                  promotions={promotions}
+                  activeStoreId={activeStoreId}
+                  onOpenPromotions={() => setActiveTab('promocoes')}
+                  onOpenAppointments={() => setActiveTab('atendimentos')}
+                />
+              )}
+            </div>
+          )}
+
+          {(activeTab === 'atendimentos' || activeTab === 'pos_venda') && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg w-fit overflow-x-auto max-w-full no-print">
+                {(
+                  [
+                    { id: 'atendimentos', label: 'Agenda e Exames' },
+                    { id: 'pos_venda', label: 'Pós-Venda e Garantias' },
+                  ] as { id: NavTab; label: string }[]
+                ).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setActiveTab(sub.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
+                      activeTab === sub.id
+                        ? 'bg-[#090B0E] text-[#FFD000] font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+
+              {activeTab === 'atendimentos' && (
+                <AppointmentsView
+                  uid={user.uid}
+                  shop={shop}
+                  stores={stores}
+                  staff={staff}
+                  customers={customers}
+                  appointments={appointments}
+                  activeStoreId={activeStoreId}
+                  onStartOSForCustomer={(customer) => {
+                    const latestRx = prescriptions.find((rx) => rx.customerId === customer.id);
+                    setPrefillOrder({ customer, prescription: latestRx });
+                    setActiveTab('os');
+                  }}
+                />
+              )}
+
+              {activeTab === 'pos_venda' && (
+                <PostSaleView
+                  uid={user.uid}
+                  shop={shop}
+                  stores={stores}
+                  customers={customers}
+                  orders={orders}
+                  postSales={postSales}
+                  activeStoreId={activeStoreId}
+                />
+              )}
+            </div>
           )}
 
           {(activeTab === 'pdv' || activeTab === 'bip' || activeTab === 'financeiro') && (
@@ -767,6 +974,9 @@ function MainWorkspace() {
               sales={sales}
               installments={installments}
               promotions={promotions}
+              cashRegisters={cashRegisters}
+              payables={payables}
+              auditLogs={auditLogs}
               activeStoreId={activeStoreId}
               initialSubTab={
                 activeTab === 'financeiro'
@@ -779,6 +989,7 @@ function MainWorkspace() {
               prefillPromo={prefillPromo}
               onClearPrefillOS={() => setPrefillPOS(null)}
               onClearPrefillPromo={() => setPrefillPromo(null)}
+              onLogAudit={logAuditEvent}
               onNavigateTab={(tab) => setActiveTab(tab)}
             />
           )}
@@ -798,27 +1009,160 @@ function MainWorkspace() {
           )}
         </main>
 
+        {/* Modal Busca Rápida Balcão (Ctrl+K) */}
+        {showQuickSearch && (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-start justify-center p-4 pt-16 sm:pt-24 no-print">
+            <div className="bg-white border border-slate-200 rounded-xl max-w-xl w-full shadow-2xl overflow-hidden ideal-pop">
+              <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200 bg-slate-50">
+                <Search className="w-4 h-4 text-slate-500 shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={quickSearchQuery}
+                  onChange={(e) => setQuickSearchQuery(e.target.value)}
+                  placeholder="Digite nome do cliente, CPF, telefone, nº O.S. ou código de barras..."
+                  className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowQuickSearch(false)}
+                  className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1 rounded border border-slate-200 bg-white cursor-pointer"
+                >
+                  ESC
+                </button>
+              </div>
+              <div className="max-h-96 overflow-y-auto p-3 space-y-3 text-xs">
+                {!quickQuery ? (
+                  <div className="py-6 text-center space-y-2 text-slate-500">
+                    <p>Atalhos rápidos de balcão:</p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('lancar_os');
+                          setShowQuickSearch(false);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#090B0E] text-[#FFD000] font-semibold cursor-pointer"
+                      >
+                        F4 · Nova O.S. / Orçamento
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('pdv');
+                          setShowQuickSearch(false);
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+                      >
+                        F2 · Caixa (PDV)
+                      </button>
+                    </div>
+                  </div>
+                ) : quickCustomers.length === 0 && quickOrders.length === 0 && quickProducts.length === 0 ? (
+                  <p className="py-8 text-center text-slate-500">
+                    Nenhum resultado encontrado para &ldquo;{quickSearchQuery}&rdquo;.
+                  </p>
+                ) : (
+                  <>
+                    {quickCustomers.length > 0 && (
+                      <div className="space-y-1">
+                        <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Clientes
+                        </p>
+                        {quickCustomers.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('clientes');
+                              setShowQuickSearch(false);
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-50 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="font-semibold text-slate-900">{c.name}</span>
+                            <span className="font-mono text-slate-500">
+                              {c.phone} {c.cpf ? `· ${c.cpf}` : ''}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {quickOrders.length > 0 && (
+                      <div className="space-y-1">
+                        <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Ordens de Serviço
+                        </p>
+                        {quickOrders.map((o) => (
+                          <button
+                            key={o.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('os');
+                              setShowQuickSearch(false);
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-50 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="font-semibold text-slate-900">
+                              <span className="font-mono text-amber-700">{o.orderNumber}</span> · {o.customerName}
+                            </span>
+                            <span className="font-mono font-semibold text-slate-700">
+                              {formatBRL(o.totalAmount)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {quickProducts.length > 0 && (
+                      <div className="space-y-1">
+                        <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Produtos e Estoque
+                        </p>
+                        {quickProducts.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('estoque');
+                              setShowQuickSearch(false);
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-50 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="font-semibold text-slate-900">{p.name}</span>
+                            <span className="font-mono text-slate-600">
+                              {p.sku} · {formatBRL(p.salePrice)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Barra inferior rápida para Celular */}
         <nav
           aria-label="Atalhos mobile"
-          className="md:hidden fixed bottom-0 inset-x-0 h-14 tech-header border-t border-white/10 grid grid-cols-5 z-30 no-print backdrop-blur-md"
+          className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-white border-t border-slate-200 grid grid-cols-5 z-30 no-print"
         >
           {[
-            { id: 'lancar_os' as NavTab, label: 'Novo Pedido', icon: ClipboardPlus },
+            { id: 'dashboard' as NavTab, label: 'Geral', icon: LayoutDashboard },
+            { id: 'lancar_os' as NavTab, label: 'Vendas', icon: ClipboardPlus },
             { id: 'pdv' as NavTab, label: 'Caixa', icon: ShoppingCart },
-            { id: 'bip' as NavTab, label: 'Bip', icon: ScanLine },
-            { id: 'os' as NavTab, label: 'Pedidos', icon: ClipboardList },
+            { id: 'os' as NavTab, label: 'Ordens', icon: ClipboardList },
             { id: 'clientes' as NavTab, label: 'Clientes', icon: Users },
           ].map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = isNavItemActive(item.id, activeTab);
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  active ? 'text-[#FFD000] font-semibold' : 'text-slate-400'
+                  active ? 'text-amber-700 font-semibold' : 'text-slate-500'
                 }`}
               >
                 <Icon className="w-4 h-4" />

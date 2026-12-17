@@ -437,17 +437,17 @@ export const CollectionsView: React.FC<Props> = ({
   };
 
   const modalInputClass =
-    'w-full px-3 py-2 text-sm bg-[#0B0D11] border border-white/15 text-white placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]';
+    'w-full px-3 py-2 text-sm bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500';
 
   return (
     <div className="space-y-6 ideal-pop">
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">
+          <h1 className="font-display text-2xl font-bold text-[#090B0E]">
             Cobranças e Mensagens Programadas
           </h1>
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-500">
             Agende lembretes de WhatsApp por dias do vencimento, dias fixos do mês ou datas específicas.
           </p>
         </div>
@@ -458,7 +458,7 @@ export const CollectionsView: React.FC<Props> = ({
               type="button"
               onClick={handleBootstrapDefaultRules}
               disabled={busyId === 'bootstrap'}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#FFD000] bg-[#FFD000]/12 border border-[#FFD000]/40 rounded-lg hover:bg-[#FFD000]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap ideal-pill-pop"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{busyId === 'bootstrap' ? 'Criando...' : 'Criar 3 regras padrão'}</span>
@@ -468,7 +468,7 @@ export const CollectionsView: React.FC<Props> = ({
           <button
             type="button"
             onClick={openNewRuleModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg transition-all cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold tech-btn-gold rounded-lg transition-all cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Nova Regra Programada</span>
@@ -478,57 +478,57 @@ export const CollectionsView: React.FC<Props> = ({
 
       {/* KPIs de Cobrança */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="tech-surface tech-reticle border border-white/10 rounded-xl p-5 ideal-card-pop">
-          <p className="text-xs font-medium text-slate-400">Em aberto (Carnê)</p>
-          <p className="mt-2 font-mono text-2xl font-bold text-white tabular-nums">
+        <div className="tech-surface tech-reticle border border-slate-200 rounded-xl p-5 ideal-card-pop">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Em aberto (Carnê)</p>
+          <p className="mt-2 font-mono text-2xl font-bold text-[#090B0E] tabular-nums">
             {formatBRL(openReceivableTotal)}
           </p>
-          <p className="mt-1.5 text-xs text-slate-400 tabular-nums">
+          <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
             {openInstallments.length}{' '}
             {openInstallments.length === 1 ? 'parcela ativa' : 'parcelas ativas'}
           </p>
         </div>
 
-        <div className="tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop">
-          <p className="text-xs font-medium text-slate-400">Vencidas até a data</p>
+        <div className="tech-surface border border-slate-200 rounded-xl p-5 ideal-card-pop">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Vencidas até a data</p>
           <p
             className={`mt-2 font-mono text-2xl font-bold tabular-nums ${
-              overdueInstallments.length > 0 ? 'text-rose-400' : 'text-white'
+              overdueInstallments.length > 0 ? 'text-rose-600' : 'text-[#090B0E]'
             }`}
           >
             {formatBRL(overdueTotal)}
           </p>
-          <p className="mt-1.5 text-xs text-slate-400 tabular-nums">
+          <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
             {overdueInstallments.length}{' '}
             {overdueInstallments.length === 1 ? 'parcela em atraso' : 'parcelas em atraso'}
           </p>
         </div>
 
-        <div className="tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop">
-          <p className="text-xs font-medium text-slate-400">Disparos no dia selecionado</p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#FFD000] tabular-nums">
+        <div className="tech-surface border border-slate-200 rounded-xl p-5 ideal-card-pop">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Disparos no dia selecionado</p>
+          <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
             {scheduledEntries.length}
           </p>
-          <p className="mt-1.5 text-xs text-slate-400 font-mono tabular-nums">
+          <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
             Data: {formatDateBR(selectedDate)}
           </p>
         </div>
 
-        <div className="tech-surface border border-white/10 rounded-xl p-5 ideal-card-pop">
-          <p className="text-xs font-medium text-slate-400">Regras programadas</p>
-          <p className="mt-2 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
+        <div className="tech-surface border border-slate-200 rounded-xl p-5 ideal-card-pop">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Regras programadas</p>
+          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
             {activeRulesCount} / {billingRules.length}
           </p>
-          <p className="mt-1.5 text-xs text-slate-400">Regras ativas no WhatsApp</p>
+          <p className="mt-1.5 text-xs text-slate-500">Regras ativas no WhatsApp</p>
         </div>
       </div>
 
       {/* Seletor de Data Específica e Agenda de 14 Dias */}
-      <div className="tech-surface tech-reticle border border-white/10 rounded-xl p-4 sm:p-5 space-y-4">
+      <div className="tech-surface tech-reticle border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-              <CalendarClock className="w-4 h-4 text-[#FFD000]" />
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <CalendarClock className="w-4 h-4 text-amber-600" />
               <span>Agenda de disparos por dia:</span>
             </div>
             <input
@@ -536,7 +536,7 @@ export const CollectionsView: React.FC<Props> = ({
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
               aria-label="Selecionar data para visualizar cobranças programadas"
-              className="px-3 py-1.5 text-xs font-mono bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+              className="px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
             />
           </div>
 
@@ -557,8 +557,8 @@ export const CollectionsView: React.FC<Props> = ({
                   onClick={() => setSelectedDate(preset.date)}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ideal-pill-pop ${
                     active
-                      ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                      : 'bg-[#0B0D11] text-slate-400 border-white/15 hover:text-white'
+                      ? 'bg-[#090B0E] text-[#FFD000] border-[#090B0E] font-semibold'
+                      : 'bg-white text-slate-600 border-slate-300 hover:text-slate-900 hover:bg-slate-50'
                   }`}
                 >
                   {preset.label}
@@ -579,17 +579,19 @@ export const CollectionsView: React.FC<Props> = ({
                 onClick={() => setSelectedDate(d.iso)}
                 className={`p-2 rounded-lg border text-center transition-colors cursor-pointer ideal-pill-pop ${
                   isSelected
-                    ? 'bg-[#FFD000]/18 border-[#FFD000]/60 text-white'
-                    : 'bg-[#0B0D11] border-white/10 text-slate-300 hover:border-white/25'
+                    ? 'bg-amber-50 border-amber-500 text-[#090B0E]'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
                 }`}
               >
-                <p className="text-[10px] text-slate-400">{d.weekLabel}</p>
+                <p className={`text-[10px] ${isSelected ? 'text-amber-700 font-semibold' : 'text-slate-500'}`}>
+                  {d.weekLabel}
+                </p>
                 <p className="font-mono text-xs font-bold tabular-nums mt-0.5">
                   {d.dayNum}
                 </p>
                 <p
                   className={`font-mono text-[10px] mt-0.5 tabular-nums ${
-                    d.count > 0 ? 'text-[#FFD000] font-bold' : 'text-slate-500'
+                    d.count > 0 ? 'text-amber-700 font-bold' : 'text-slate-400'
                   }`}
                 >
                   {d.count > 0 ? `${d.count} env.` : '—'}
@@ -602,18 +604,18 @@ export const CollectionsView: React.FC<Props> = ({
 
       {/* Área Principal: Fila de Disparos (7 cols) + Regras Programadas (5 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <div className="xl:col-span-7 tech-surface border border-white/10 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="xl:col-span-7 tech-surface border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-base font-semibold text-white">
+              <h2 className="font-display text-base font-semibold text-[#090B0E]">
                 Fila de Cobranças — {formatDateBR(selectedDate)}
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-500">
                 Mensagens prontas com valores e vencimento preenchidos automaticamente.
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 tech-inset border border-white/10 rounded-lg w-fit">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
               {[
                 { id: 'scheduled', label: `Programadas (${scheduledEntries.length})` },
                 { id: 'overdue', label: `Vencidas (${overdueInstallments.length})` },
@@ -623,10 +625,10 @@ export const CollectionsView: React.FC<Props> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setQueueFilter(tab.id as typeof queueFilter)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer border ideal-pill-pop ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ideal-pill-pop ${
                     queueFilter === tab.id
-                      ? 'bg-[#FFD000]/15 text-[#FFD000] border-[#FFD000]/45 font-semibold'
-                      : 'text-slate-400 hover:text-white border-transparent'
+                      ? 'bg-[#090B0E] text-[#FFD000] font-semibold shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {tab.label}
@@ -637,35 +639,35 @@ export const CollectionsView: React.FC<Props> = ({
 
           {displayedEntries.length === 0 ? (
             <div className="p-10 text-center space-y-2.5">
-              <BellRing className="w-8 h-8 text-slate-600 mx-auto" />
-              <p className="text-sm font-semibold text-white">
+              <BellRing className="w-8 h-8 text-slate-400 mx-auto" />
+              <p className="text-sm font-semibold text-[#090B0E]">
                 {queueFilter === 'scheduled'
                   ? `Nenhuma cobrança programada para ${formatDateBR(selectedDate)}.`
                   : 'Nenhuma parcela encontrada nesta visualização.'}
               </p>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
                 {openInstallments.length === 0
                   ? 'Quando houver vendas no Crediário / Carnê pelo PDV, as parcelas aparecerão aqui automaticamente.'
                   : 'Selecione outra data no calendário acima, altere o filtro para "Em aberto" ou crie uma regra para este dia.'}
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-white/10">
+            <div className="divide-y divide-slate-200">
               {displayedEntries.map(({ installment: inst, matchedRules, primaryRule, message }) => {
                 const isOverdue = inst.dueDate < selectedDate;
                 const notifiedToday = inst.lastNotifiedAt === selectedDate;
                 return (
-                  <div key={inst.id} className="p-4 sm:p-5 space-y-3 hover:bg-white/[0.03]">
+                  <div key={inst.id} className="p-4 sm:p-5 space-y-3 hover:bg-slate-50/70">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-mono font-semibold text-[#FFD000] tabular-nums">
+                          <span className="font-mono font-semibold text-amber-700 tabular-nums">
                             {inst.saleNumber} · Parcela {inst.installmentNumber}/{inst.totalInstallments}
                           </span>
-                          <span className="text-slate-600">·</span>
+                          <span className="text-slate-400">·</span>
                           <span
                             className={`font-semibold ${
-                              isOverdue ? 'text-rose-400' : 'text-amber-300'
+                              isOverdue ? 'text-rose-600' : 'text-amber-700'
                             }`}
                           >
                             {isOverdue ? 'Vencida em ' : 'Vence em '}
@@ -674,10 +676,10 @@ export const CollectionsView: React.FC<Props> = ({
                             </span>
                           </span>
                         </div>
-                        <p className="mt-1 text-sm font-semibold text-white">
+                        <p className="mt-1 text-sm font-semibold text-slate-900">
                           {inst.customerName}
                         </p>
-                        <p className="text-xs font-mono text-slate-400 tabular-nums">
+                        <p className="text-xs font-mono text-slate-500 tabular-nums">
                           {inst.customerPhone || 'Sem telefone cadastrado'}
                           {inst.lastNotifiedAt
                             ? ` · Último aviso: ${formatDateBR(inst.lastNotifiedAt)}`
@@ -686,12 +688,12 @@ export const CollectionsView: React.FC<Props> = ({
                       </div>
 
                       <div className="text-right shrink-0">
-                        <p className="font-mono text-base font-bold text-[#FFD000] tabular-nums">
+                        <p className="font-mono text-base font-bold text-[#090B0E] tabular-nums">
                           {formatBRL(inst.amount)}
                         </p>
                         {primaryRule && (
-                          <p className="text-[11px] text-slate-400 inline-flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-[#FFD000]" />
+                          <p className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-amber-600" />
                             <span>
                               {primaryRule.sendTime} · {primaryRule.title}
                             </span>
@@ -701,12 +703,12 @@ export const CollectionsView: React.FC<Props> = ({
                     </div>
 
                     {matchedRules.length > 1 && (
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-slate-500">
                         Regras ativas neste dia: {matchedRules.map((r) => r.title).join(' · ')}
                       </p>
                     )}
 
-                    <div className="tech-inset border border-white/10 rounded-lg p-3 text-xs text-slate-200 leading-relaxed">
+                    <div className="tech-inset border border-slate-200 rounded-lg p-3 text-xs text-slate-700 leading-relaxed">
                       {message}
                     </div>
 
@@ -718,13 +720,13 @@ export const CollectionsView: React.FC<Props> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => markNotified(inst)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 rounded-lg hover:bg-emerald-500/25 transition-colors ideal-pill-pop"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors ideal-pill-pop"
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
                             <span>Enviar no WhatsApp</span>
                           </a>
                         ) : (
-                          <span className="text-xs text-slate-400">
+                          <span className="text-xs text-slate-500">
                             Cadastre o WhatsApp do cliente para envio direto
                           </span>
                         )}
@@ -732,12 +734,12 @@ export const CollectionsView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => handleCopy(inst.id, message)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
                         >
                           {copiedId === inst.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
                           ) : (
-                            <Copy className="w-3.5 h-3.5" />
+                            <Copy className="w-3.5 h-3.5 text-slate-500" />
                           )}
                           <span>{copiedId === inst.id ? 'Copiado' : 'Copiar'}</span>
                         </button>
@@ -747,9 +749,9 @@ export const CollectionsView: React.FC<Props> = ({
                             type="button"
                             onClick={() => markNotified(inst)}
                             disabled={busyId === `notify_${inst.id}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:border-[#FFD000]/45 cursor-pointer ideal-pill-pop"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:border-amber-500 cursor-pointer ideal-pill-pop"
                           >
-                            <Check className="w-3.5 h-3.5 text-[#FFD000]" />
+                            <Check className="w-3.5 h-3.5 text-amber-600" />
                             <span>Marcar avisado</span>
                           </button>
                         )}
@@ -759,7 +761,7 @@ export const CollectionsView: React.FC<Props> = ({
                         type="button"
                         onClick={() => markPaid(inst)}
                         disabled={busyId === `pay_${inst.id}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#090B0E] tech-btn-gold disabled:opacity-60 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold tech-btn-gold disabled:opacity-60 rounded-lg cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Dar Baixa</span>
@@ -773,20 +775,20 @@ export const CollectionsView: React.FC<Props> = ({
         </div>
 
         {/* Coluna Direita: Regras Programadas por Dias Específicos */}
-        <div className="xl:col-span-5 tech-surface border border-white/10 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+        <div className="xl:col-span-5 tech-surface border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
             <div>
-              <h2 className="font-display text-base font-semibold text-white">
+              <h2 className="font-display text-base font-semibold text-[#090B0E]">
                 Regras de Envio em Dias Específicos
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-500">
                 Ative, pause ou crie dias personalizados de cobrança.
               </p>
             </div>
             <button
               type="button"
               onClick={openNewRuleModal}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#FFD000] bg-[#FFD000]/12 border border-[#FFD000]/40 rounded-lg hover:bg-[#FFD000]/20 cursor-pointer whitespace-nowrap ideal-pill-pop"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap ideal-pill-pop"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Regra</span>
@@ -794,9 +796,9 @@ export const CollectionsView: React.FC<Props> = ({
           </div>
 
           {billingRules.length === 0 ? (
-            <div className="py-8 text-center space-y-3 border border-dashed border-white/15 rounded-lg p-4">
-              <Calendar className="w-7 h-7 text-slate-500 mx-auto" />
-              <p className="text-xs text-slate-400">
+            <div className="py-8 text-center space-y-3 border border-dashed border-slate-300 rounded-lg p-4">
+              <Calendar className="w-7 h-7 text-slate-400 mx-auto" />
+              <p className="text-xs text-slate-500">
                 Nenhuma regra configurada. Crie uma regra ou carregue o pacote padrão.
               </p>
             </div>
@@ -806,18 +808,18 @@ export const CollectionsView: React.FC<Props> = ({
                 <div
                   key={rule.id}
                   className={`tech-inset border rounded-lg p-4 space-y-2.5 transition-colors ${
-                    rule.active ? 'border-white/10' : 'border-white/5 opacity-60'
+                    rule.active ? 'border-slate-200' : 'border-slate-200/70 opacity-65'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">
+                      <p className="text-sm font-semibold text-slate-900 truncate">
                         {rule.title}
                       </p>
-                      <p className="text-xs font-mono font-semibold text-[#FFD000] mt-0.5">
+                      <p className="text-xs font-mono font-semibold text-amber-700 mt-0.5">
                         {formatRuleScheduleLabel(rule)}
                       </p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-slate-500 mt-0.5">
                         {BILLING_SCOPE_LABELS[rule.targetScope]}
                       </p>
                     </div>
@@ -828,8 +830,8 @@ export const CollectionsView: React.FC<Props> = ({
                         onClick={() => toggleRuleActive(rule)}
                         className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
                           rule.active
-                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                            : 'bg-white/[0.04] border-white/15 text-slate-400'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                            : 'bg-white border-slate-300 text-slate-500'
                         }`}
                       >
                         {rule.active ? 'Ativa' : 'Pausada'}
@@ -837,7 +839,7 @@ export const CollectionsView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => openEditRuleModal(rule)}
-                        className="p-1.5 text-slate-400 hover:text-[#FFD000] cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-amber-700 cursor-pointer"
                         title="Editar regra"
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -845,7 +847,7 @@ export const CollectionsView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => handleDeleteRule(rule)}
-                        className="p-1.5 text-slate-500 hover:text-rose-400 cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
                         title="Excluir regra"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -853,7 +855,7 @@ export const CollectionsView: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-300 line-clamp-2 border-t border-white/10 pt-2">
+                  <p className="text-xs text-slate-600 line-clamp-2 border-t border-slate-200 pt-2">
                     {rule.template}
                   </p>
                 </div>
@@ -865,16 +867,16 @@ export const CollectionsView: React.FC<Props> = ({
 
       {/* Modal Criar / Editar Regra Programada */}
       {showRuleModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="tech-surface tech-reticle border border-white/15 rounded-xl max-w-xl w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="tech-surface tech-reticle border border-slate-200 rounded-xl max-w-xl w-full p-6 space-y-4 my-8 shadow-2xl ideal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-white">
+              <h3 className="font-display text-lg font-bold text-[#090B0E]">
                 {editingRule ? 'Editar Regra de Cobrança' : 'Nova Regra de Mensagem Programada'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowRuleModal(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -882,7 +884,7 @@ export const CollectionsView: React.FC<Props> = ({
 
             <form onSubmit={handleSaveRule} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   Nome da regra *
                 </label>
                 <input
@@ -897,7 +899,7 @@ export const CollectionsView: React.FC<Props> = ({
               </div>
 
               <div className="space-y-2">
-                <label className="block text-xs font-medium text-slate-300">
+                <label className="block text-xs font-medium text-slate-700">
                   Quando programar o envio?
                 </label>
                 <div className="grid sm:grid-cols-3 gap-2">
@@ -908,8 +910,8 @@ export const CollectionsView: React.FC<Props> = ({
                       onClick={() => setRMode(mode)}
                       className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors cursor-pointer ideal-pill-pop ${
                         rMode === mode
-                          ? 'bg-[#FFD000]/15 border-[#FFD000]/55 text-[#FFD000] font-semibold'
-                          : 'bg-[#0B0D11] border-white/15 text-slate-300 hover:text-white'
+                          ? 'bg-amber-50 border-amber-500 text-amber-800 font-semibold'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       {BILLING_TRIGGER_LABELS[mode]}
@@ -921,7 +923,7 @@ export const CollectionsView: React.FC<Props> = ({
               <div className="grid sm:grid-cols-3 gap-3">
                 {rMode === 'relative_due' && (
                   <div className="sm:col-span-2 space-y-1.5">
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label className="block text-xs font-medium text-slate-700">
                       Diferença em dias do vencimento (- antes, 0 no dia, + após)
                     </label>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -931,7 +933,7 @@ export const CollectionsView: React.FC<Props> = ({
                         max="180"
                         value={rDayOffset}
                         onChange={(e) => setRDayOffset(e.target.value)}
-                        className="w-24 px-3 py-2 text-sm font-mono bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                        className="w-24 px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
                       />
                       {[-3, -2, 0, 3, 7, 15].map((d) => (
                         <button
@@ -940,8 +942,8 @@ export const CollectionsView: React.FC<Props> = ({
                           onClick={() => setRDayOffset(String(d))}
                           className={`px-2 py-1 text-xs font-mono rounded border cursor-pointer ${
                             Number(rDayOffset) === d
-                              ? 'bg-[#FFD000]/15 border-[#FFD000]/50 text-[#FFD000] font-semibold'
-                              : 'bg-[#0B0D11] border-white/15 text-slate-400 hover:text-white'
+                              ? 'bg-[#090B0E] border-[#090B0E] text-[#FFD000] font-semibold'
+                              : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           {d === 0 ? 'D-0' : d > 0 ? `D+${d}` : `D${d}`}
@@ -953,7 +955,7 @@ export const CollectionsView: React.FC<Props> = ({
 
                 {rMode === 'day_of_month' && (
                   <div className="sm:col-span-2 space-y-1.5">
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label className="block text-xs font-medium text-slate-700">
                       Dia específico de cada mês (1 a 31)
                     </label>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -963,7 +965,7 @@ export const CollectionsView: React.FC<Props> = ({
                         max="31"
                         value={rDayOfMonth}
                         onChange={(e) => setRDayOfMonth(e.target.value)}
-                        className="w-20 px-3 py-2 text-sm font-mono bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                        className="w-20 px-3 py-2 text-sm font-mono bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
                       />
                       {[5, 10, 15, 20, 25].map((day) => (
                         <button
@@ -972,8 +974,8 @@ export const CollectionsView: React.FC<Props> = ({
                           onClick={() => setRDayOfMonth(String(day))}
                           className={`px-2 py-1 text-xs font-mono rounded border cursor-pointer ${
                             Number(rDayOfMonth) === day
-                              ? 'bg-[#FFD000]/15 border-[#FFD000]/50 text-[#FFD000] font-semibold'
-                              : 'bg-[#0B0D11] border-white/15 text-slate-400 hover:text-white'
+                              ? 'bg-[#090B0E] border-[#090B0E] text-[#FFD000] font-semibold'
+                              : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           Dia {String(day).padStart(2, '0')}
@@ -985,7 +987,7 @@ export const CollectionsView: React.FC<Props> = ({
 
                 {rMode === 'specific_date' && (
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
                       Data específica do disparo *
                     </label>
                     <input
@@ -999,7 +1001,7 @@ export const CollectionsView: React.FC<Props> = ({
                 )}
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     Horário
                   </label>
                   <input
@@ -1013,7 +1015,7 @@ export const CollectionsView: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   Quais parcelas entram nesta regra?
                 </label>
                 <select
@@ -1033,10 +1035,10 @@ export const CollectionsView: React.FC<Props> = ({
 
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-slate-300">
+                  <label className="text-xs font-medium text-slate-700">
                     Mensagem de WhatsApp *
                   </label>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-slate-500">
                     Toque nos campos para inserir
                   </span>
                 </div>
@@ -1047,7 +1049,7 @@ export const CollectionsView: React.FC<Props> = ({
                       type="button"
                       onClick={() => setRTemplate((prev) => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}${v.token}`)}
                       title={v.label}
-                      className="px-2 py-1 text-[11px] font-mono font-semibold text-[#FFD000] bg-[#FFD000]/12 border border-[#FFD000]/35 rounded hover:bg-[#FFD000]/20 cursor-pointer ideal-pill-pop"
+                      className="px-2 py-1 text-[11px] font-mono font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded hover:bg-amber-100 cursor-pointer ideal-pill-pop"
                     >
                       {v.token}
                     </button>
@@ -1059,20 +1061,20 @@ export const CollectionsView: React.FC<Props> = ({
                   maxLength={500}
                   value={rTemplate}
                   onChange={(e) => setRTemplate(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-[#0B0D11] border border-white/15 text-white rounded-lg focus:outline-none focus:border-[#FFD000]"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 text-slate-900 rounded-lg focus:outline-none focus:border-amber-500"
                 />
-                <div className="tech-inset border border-white/10 rounded-lg p-2.5 text-xs text-slate-300">
-                  <span className="font-semibold text-[#FFD000]">Prévia: </span>
+                <div className="tech-inset border border-slate-200 rounded-lg p-2.5 text-xs text-slate-700">
+                  <span className="font-semibold text-amber-700">Prévia: </span>
                   {renderBillingMessage(rTemplate, sampleInstallment, shop.name)}
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={rActive}
                   onChange={(e) => setRActive(e.target.checked)}
-                  className="rounded border-white/20 bg-[#0B0D11] accent-[#FFD000]"
+                  className="rounded border-slate-300 bg-white accent-amber-500"
                 />
                 <span>Regra ativa na agenda de cobranças</span>
               </label>
@@ -1081,14 +1083,14 @@ export const CollectionsView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setShowRuleModal(false)}
-                  className="px-4 py-2 text-sm text-slate-200 bg-white/[0.05] border border-white/15 rounded-lg hover:bg-white/[0.1] cursor-pointer ideal-pill-pop"
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer ideal-pill-pop"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={savingRule}
-                  className="px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold disabled:opacity-60 rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-sm font-semibold tech-btn-gold disabled:opacity-60 rounded-lg cursor-pointer"
                 >
                   {savingRule ? 'Salvando...' : 'Salvar Regra'}
                 </button>

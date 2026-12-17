@@ -66,6 +66,8 @@
         "address": { "type": "string", "maxLength": 160 },
         "convenio": { "type": "string", "maxLength": 60 },
         "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "allergies": { "type": "string", "maxLength": 200 },
+        "preferences": { "type": "string", "maxLength": 200 },
         "notes": { "type": "string", "maxLength": 500 },
         "lastExamDate": { "type": "string", "maxLength": 12 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -115,17 +117,22 @@
         "odEixo": { "type": "string", "maxLength": 8 },
         "odAdd": { "type": "string", "maxLength": 12 },
         "odDnp": { "type": "string", "maxLength": 12 },
+        "odDnpPerto": { "type": "string", "maxLength": 12 },
         "odAltura": { "type": "string", "maxLength": 12 },
         "oeEsf": { "type": "string", "minLength": 1, "maxLength": 12 },
         "oeCil": { "type": "string", "minLength": 1, "maxLength": 12 },
         "oeEixo": { "type": "string", "maxLength": 8 },
         "oeAdd": { "type": "string", "maxLength": 12 },
         "oeDnp": { "type": "string", "maxLength": 12 },
+        "oeDnpPerto": { "type": "string", "maxLength": 12 },
         "oeAltura": { "type": "string", "maxLength": 12 },
         "dpTotal": { "type": "string", "maxLength": 16 },
         "prisma": { "type": "string", "maxLength": 24 },
+        "prismaBase": { "type": "string", "maxLength": 24 },
         "medidaAro": { "type": "string", "maxLength": 24 },
         "queixa": { "type": "string", "maxLength": 160 },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "fileUrl": { "type": "string", "maxLength": 300 },
         "notes": { "type": "string", "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -134,7 +141,7 @@
     },
     "ServiceOrder": {
       "title": "ServiceOrder",
-      "description": "Ordem de Serviço (OS) óptica e rastreio de laboratório/montagem.",
+      "description": "Ordem de Serviço (OS) óptica e rastreio de laboratório/montagem e lensômetro.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -145,20 +152,32 @@
         "customerPhone": { "type": "string", "maxLength": 24 },
         "prescriptionId": { "type": "string", "maxLength": 128 },
         "prescriptionSummary": { "type": "string", "maxLength": 200 },
+        "isSolarNoRx": { "type": "boolean" },
+        "isCustomerFrame": { "type": "boolean" },
+        "frameDamageChecklist": { "type": "string", "maxLength": 300 },
         "sellerId": { "type": "string", "maxLength": 128 },
         "sellerName": { "type": "string", "maxLength": 80 },
         "assemblerName": { "type": "string", "maxLength": 80 },
         "frameDescription": { "type": "string", "minLength": 1, "maxLength": 120 },
         "frameProductId": { "type": "string", "maxLength": 128 },
+        "frameReserved": { "type": "boolean" },
         "lensDescription": { "type": "string", "minLength": 1, "maxLength": 160 },
         "treatments": { "type": "string", "maxLength": 120 },
         "assemblyType": { "type": "string", "enum": ["montagem_propria", "lab_externo"] },
         "labName": { "type": "string", "maxLength": 80 },
         "labOrderCode": { "type": "string", "maxLength": 40 },
         "dueDate": { "type": "string", "maxLength": 12 },
-        "status": { "type": "string", "enum": ["orcamento", "aprovado", "laboratorio", "lente_chegou", "montagem", "pronto", "entregue", "cancelado"] },
+        "status": { "type": "string", "enum": ["orcamento", "aprovado", "laboratorio", "lente_chegou", "montagem", "conferencia", "pronto", "entregue", "garantia", "cancelado"] },
+        "stageHistory": { "type": "string", "maxLength": 1200 },
+        "lensometryChecked": { "type": "boolean" },
+        "lensometrySummary": { "type": "string", "maxLength": 300 },
+        "lensometryCheckedBy": { "type": "string", "maxLength": 80 },
         "totalAmount": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "discountPercent": { "type": "number" },
         "depositAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["pix", "dinheiro", "debito", "credito", "crediario", "convenio", "link_pagamento", "transferencia", "boleto"] },
+        "installmentsCount": { "type": "number" },
         "paymentRecorded": { "type": "boolean" },
         "paidSaleId": { "type": "string", "maxLength": 128 },
         "stockDeducted": { "type": "boolean" },
@@ -180,11 +199,17 @@
         "barcode": { "type": "string", "minLength": 1, "maxLength": 32 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "brand": { "type": "string", "maxLength": 60 },
+        "modelRef": { "type": "string", "maxLength": 60 },
+        "color": { "type": "string", "maxLength": 40 },
+        "frameSize": { "type": "string", "maxLength": 24 },
+        "frameMaterial": { "type": "string", "enum": ["acetato", "metal", "titanio", "tr90", "misto", ""] },
+        "lensOriginType": { "type": "string", "enum": ["pronta", "surfacada", ""] },
         "category": { "type": "string", "enum": ["armacao_grau", "solar", "lente_oftalmica", "lente_contato", "acessorio", "servico"] },
         "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "costPrice": { "type": "number" },
         "salePrice": { "type": "number" },
         "stockQty": { "type": "number" },
+        "reservedQty": { "type": "number" },
         "minStock": { "type": "number" },
         "supplier": { "type": "string", "maxLength": 80 },
         "imageKey": { "type": "string", "maxLength": 40 },
@@ -208,7 +233,7 @@
         "sellerName": { "type": "string", "maxLength": 80 },
         "commissionRate": { "type": "number" },
         "commissionAmount": { "type": "number" },
-        "paymentMethod": { "type": "string", "enum": ["pix", "dinheiro", "debito", "credito", "crediario", "convenio"] },
+        "paymentMethod": { "type": "string", "enum": ["pix", "dinheiro", "debito", "credito", "crediario", "convenio", "link_pagamento", "transferencia", "boleto"] },
         "installmentsCount": { "type": "number" },
         "totalAmount": { "type": "number" },
         "discountAmount": { "type": "number" },
@@ -361,6 +386,68 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "storeId", "customerName", "reason", "dueDate", "status", "rating", "createdAt", "updatedAt"]
+    },
+    "CashRegisterSession": {
+      "title": "CashRegisterSession",
+      "description": "Abertura e fechamento diário de caixa por operador.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "operatorId": { "type": "string", "maxLength": 128 },
+        "operatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "openedAtISO": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "closedAtISO": { "type": "string", "maxLength": 24 },
+        "openingBalance": { "type": "number" },
+        "cashSalesTotal": { "type": "number" },
+        "pixCardTotal": { "type": "number" },
+        "countedBalance": { "type": "number" },
+        "differenceAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["aberto", "fechado"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "operatorName", "openedAtISO", "openingBalance", "cashSalesTotal", "pixCardTotal", "status", "createdAt", "updatedAt"]
+    },
+    "PayableBill": {
+      "title": "PayableBill",
+      "description": "Contas a pagar (fornecedores, laboratórios e despesas fixas).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["armacao", "laboratorio", "despesa_fixa", "outro"] },
+        "dueDate": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["aberto", "pago"] },
+        "paidDate": { "type": "string", "maxLength": 12 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "description", "supplierName", "category", "dueDate", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Log de auditoria para descontos acima do limite, alterações de preço, estornos e cancelamentos de OS.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "enum": ["alteracao_preco", "desconto_acima_limite", "cancelamento_os", "exclusao_os", "estorno_venda", "ajuste_estoque"] },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAtISO": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "action", "actorName", "actorRole", "targetType", "targetLabel", "details", "createdAtISO", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -427,6 +514,18 @@
     "/shops/{shopId}/customerDocuments/{docId}": {
       "schema": { "$ref": "#/entities/CustomerDocument" },
       "description": "Ficheiro de documentos e anexos cadastrais de cada cliente."
+    },
+    "/shops/{shopId}/cashRegisters/{sessionId}": {
+      "schema": { "$ref": "#/entities/CashRegisterSession" },
+      "description": "Sessões de abertura e fechamento de caixa diário por operador."
+    },
+    "/shops/{shopId}/payables/{payableId}": {
+      "schema": { "$ref": "#/entities/PayableBill" },
+      "description": "Contas a pagar de fornecedores, laboratórios e despesas fixas."
+    },
+    "/shops/{shopId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Trilha de auditoria para descontos acima do limite, alterações de preço, cancelamentos e estornos."
     }
   }
 }

@@ -112,15 +112,15 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
   };
 
   const inputClass =
-    'w-full px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]';
+    'w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500';
 
   return (
     <div className="space-y-6 ideal-pop">
       <div>
-        <h1 className="font-display text-2xl font-bold text-white">
+        <h1 className="font-display text-2xl font-bold text-[#090B0E]">
           Lojas, Equipe e Configurações
         </h1>
-        <p className="text-sm text-slate-400">
+        <p className="text-sm text-slate-500">
           Gerencie unidade, funções dos colaboradores, comissões e mensagens de WhatsApp.
         </p>
       </div>
@@ -128,18 +128,18 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
       {/* Dados da Ótica & Modelos WhatsApp */}
       <form
         onSubmit={handleSaveShop}
-        className="tech-surface tech-reticle border border-white/10 rounded-xl p-6 space-y-5"
+        className="tech-surface tech-reticle border border-slate-200 rounded-xl p-6 space-y-5"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <MessageCircle className="w-4 h-4 text-[#FFD000]" />
-            <h2 className="font-display text-base font-semibold text-white">
+            <MessageCircle className="w-4 h-4 text-amber-600" />
+            <h2 className="font-display text-base font-semibold text-[#090B0E]">
               Dados da Ótica e Modelos de WhatsApp
             </h2>
           </div>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer whitespace-nowrap"
           >
             {savedFlag && <Check className="w-4 h-4" />}
             <span>{savedFlag ? 'Salvo' : 'Salvar Alterações'}</span>
@@ -148,7 +148,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
 
         <div className="grid sm:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
               Nome da ótica
             </label>
             <input
@@ -160,7 +160,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">CNPJ</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">CNPJ</label>
             <input
               maxLength={24}
               value={cnpj}
@@ -169,7 +169,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
               WhatsApp principal
             </label>
             <input
@@ -182,68 +182,68 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs text-slate-400">
-            Mensagens automáticas principais no WhatsApp: <strong className="text-slate-200">Aniversário</strong> e <strong className="text-slate-200">Revisão Anual</strong>.
+          <p className="text-xs text-slate-500">
+            Mensagens automáticas principais no WhatsApp: <strong className="text-slate-800">Aniversário</strong> e <strong className="text-slate-800">Revisão Anual</strong>.
           </p>
           <div className="grid sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
                 Aniversário ({'{cliente}'}, {'{otica}'})
               </label>
-            <textarea
-              rows={3}
-              maxLength={400}
-              value={tplBirthday}
-              onChange={(e) => setTplBirthday(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-            />
+              <textarea
+                rows={3}
+                maxLength={400}
+                value={tplBirthday}
+                onChange={(e) => setTplBirthday(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Revisão Anual ({'{cliente}'}, {'{otica}'})
+              </label>
+              <textarea
+                rows={3}
+                maxLength={400}
+                value={tplRenewal}
+                onChange={(e) => setTplRenewal(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                OS Pronta (Opcional) ({'{cliente}'}, {'{os}'}, {'{loja}'}, {'{saldo}'})
+              </label>
+              <textarea
+                rows={3}
+                maxLength={400}
+                value={tplReady}
+                onChange={(e) => setTplReady(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Revisão Anual ({'{cliente}'}, {'{otica}'})
-            </label>
-            <textarea
-              rows={3}
-              maxLength={400}
-              value={tplRenewal}
-              onChange={(e) => setTplRenewal(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              OS Pronta (Opcional) ({'{cliente}'}, {'{os}'}, {'{loja}'}, {'{saldo}'})
-            </label>
-            <textarea
-              rows={3}
-              maxLength={400}
-              value={tplReady}
-              onChange={(e) => setTplReady(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
-            />
-          </div>
-        </div>
         </div>
       </form>
 
       {/* Unidades & Equipe */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="tech-surface border border-white/10 rounded-xl p-6 space-y-4">
+        <div className="tech-surface border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-[#FFD000]" />
-            <h2 className="font-display text-base font-semibold text-white">
+            <Building2 className="w-4 h-4 text-amber-600" />
+            <h2 className="font-display text-base font-semibold text-[#090B0E]">
               Unidade / Loja ({stores.length})
             </h2>
           </div>
 
-          <div className="divide-y divide-white/10">
+          <div className="divide-y divide-slate-200">
             {stores.map((st) => (
               <div key={st.id} className="py-2.5 flex items-center justify-between text-sm">
                 <div>
-                  <p className="font-medium text-white">
+                  <p className="font-semibold text-slate-900">
                     {st.name} {st.isMatrix ? '· Matriz' : ''}
                   </p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-500">
                     {st.address || st.city || 'Loja única'}
                   </p>
                 </div>
@@ -251,8 +251,8 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             ))}
           </div>
 
-          <form onSubmit={handleAddStore} className="pt-3 border-t border-white/10 space-y-2.5">
-            <p className="text-xs font-medium text-slate-300">Adicionar nova unidade (se expandir)</p>
+          <form onSubmit={handleAddStore} className="pt-3 border-t border-slate-200 space-y-2.5">
+            <p className="text-xs font-medium text-slate-700">Adicionar nova unidade (se expandir)</p>
             <div className="grid sm:grid-cols-2 gap-2">
               <input
                 required
@@ -276,11 +276,11 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
                 value={newStoreAddress}
                 onChange={(e) => setNewStoreAddress(e.target.value)}
                 placeholder="Endereço completo"
-                className="flex-1 px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 placeholder:text-slate-500 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                className="flex-1 px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 placeholder:text-slate-400 rounded-lg focus:outline-none focus:border-amber-500"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-3.5 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 px-3.5 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>Incluir</span>
@@ -289,29 +289,29 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
           </form>
         </div>
 
-        <div className="tech-surface border border-white/10 rounded-xl p-6 space-y-4">
+        <div className="tech-surface border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#FFD000]" />
-            <h2 className="font-display text-base font-semibold text-white">
+            <Users className="w-4 h-4 text-amber-600" />
+            <h2 className="font-display text-base font-semibold text-[#090B0E]">
               Equipe e Funções ({staff.length})
             </h2>
           </div>
 
-          <div className="divide-y divide-white/10">
+          <div className="divide-y divide-slate-200">
             {staff.map((m) => (
               <div key={m.id} className="py-2.5 flex items-center justify-between text-sm">
                 <div>
-                  <p className={`font-medium ${m.active ? 'text-white' : 'text-slate-500 line-through'}`}>
+                  <p className={`font-semibold ${m.active ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
                     {m.name}
                   </p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-500">
                     {ROLE_LABELS[m.role]} · Comissão {m.commissionRate}%
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => toggleStaffActive(m)}
-                  className="text-xs font-semibold text-slate-300 hover:text-[#FFD000] cursor-pointer"
+                  className="text-xs font-semibold text-slate-600 hover:text-amber-700 cursor-pointer"
                 >
                   {m.active ? 'Inativar' : 'Reativar'}
                 </button>
@@ -319,8 +319,8 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
             ))}
           </div>
 
-          <form onSubmit={handleAddStaff} className="pt-3 border-t border-white/10 space-y-2.5">
-            <p className="text-xs font-medium text-slate-300">Adicionar colaborador</p>
+          <form onSubmit={handleAddStaff} className="pt-3 border-t border-slate-200 space-y-2.5">
+            <p className="text-xs font-medium text-slate-700">Adicionar colaborador</p>
             <div className="grid sm:grid-cols-2 gap-2">
               <input
                 required
@@ -346,7 +346,7 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
               <select
                 value={newStaffStore}
                 onChange={(e) => setNewStaffStore(e.target.value)}
-                className="flex-1 px-3 py-2 text-sm bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                className="flex-1 px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
               >
                 {stores.map((st) => (
                   <option key={st.id} value={st.id}>
@@ -362,11 +362,11 @@ export const SettingsView: React.FC<Props> = ({ uid, shop, stores, staff }) => {
                 value={newStaffComm}
                 onChange={(e) => setNewStaffComm(e.target.value)}
                 placeholder="% Com."
-                className="w-24 px-3 py-2 text-sm font-mono bg-[#0B0D11] text-white border border-white/15 rounded-lg focus:outline-none focus:border-[#FFD000]"
+                className="w-24 px-3 py-2 text-sm font-mono bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-amber-500"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-3.5 py-2 text-sm font-semibold text-[#090B0E] tech-btn-gold rounded-lg cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 px-3.5 py-2 text-sm font-semibold tech-btn-gold rounded-lg cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>Incluir</span>
