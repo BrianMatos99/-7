@@ -1,0 +1,6 @@
+{
+  "name": "LentePro — Gestão Óptica",
+  "description": "Sistema completo de gestão para óticas: clientes, receitas oftalmológicas, ordens de serviço, laboratório, estoque com código de barras, PDV, crediário e comissões.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

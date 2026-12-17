@@ -1,0 +1,432 @@
+{
+  "entities": {
+    "Shop": {
+      "title": "Shop",
+      "description": "Configuração geral da ótica e modelos de comunicação.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cnpj": { "type": "string", "maxLength": 24 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "whatsappTemplateReady": { "type": "string", "maxLength": 400 },
+        "whatsappTemplateBirthday": { "type": "string", "maxLength": 400 },
+        "whatsappTemplateRenewal": { "type": "string", "maxLength": 400 },
+        "activeStoreId": { "type": "string", "maxLength": 128 },
+        "seededDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "seededDemo", "createdAt", "updatedAt"]
+    },
+    "StoreUnit": {
+      "title": "StoreUnit",
+      "description": "Unidade ou filial da ótica.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "isMatrix": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "isMatrix", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Colaborador da ótica com função e comissão.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["gerente", "vendedor", "caixa", "montador", "optometrista"] },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "commissionRate": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "role", "storeId", "commissionRate", "active", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Cliente da ótica.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "cpf": { "type": "string", "maxLength": 20 },
+        "rg": { "type": "string", "maxLength": 24 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "birthDate": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "email": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 160 },
+        "convenio": { "type": "string", "maxLength": 60 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "lastExamDate": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "phone", "birthDate", "storeId", "createdAt", "updatedAt"]
+    },
+    "CustomerDocument": {
+      "title": "CustomerDocument",
+      "description": "Documento arquivado no ficheiro do cliente (receita, identidade, comprovante, contrato de crediário).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "docType": { "type": "string", "enum": ["receita_medica", "identidade_cpf", "comprovante_residencia", "contrato_crediario", "convenio", "termo_garantia", "outro"] },
+        "docNumber": { "type": "string", "maxLength": 60 },
+        "issueDate": { "type": "string", "maxLength": 12 },
+        "expiryDate": { "type": "string", "maxLength": 12 },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "fileUrl": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["valido", "pendente", "vencido"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "customerId", "customerName", "storeId", "title", "docType", "status", "createdAt", "updatedAt"]
+    },
+    "Prescription": {
+      "title": "Prescription",
+      "description": "Receita oftalmológica ou exame optométrico.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "origin": { "type": "string", "enum": ["otica_optometrista", "receita_externa"] },
+        "professionalName": { "type": "string", "maxLength": 80 },
+        "professionalCrm": { "type": "string", "maxLength": 30 },
+        "examDate": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "expiryDate": { "type": "string", "maxLength": 12 },
+        "lensType": { "type": "string", "enum": ["visao_simples", "multifocal", "bifocal", "ocupacional", "contato"] },
+        "odEsf": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "odCil": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "odEixo": { "type": "string", "maxLength": 8 },
+        "odAdd": { "type": "string", "maxLength": 12 },
+        "odDnp": { "type": "string", "maxLength": 12 },
+        "odAltura": { "type": "string", "maxLength": 12 },
+        "oeEsf": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "oeCil": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "oeEixo": { "type": "string", "maxLength": 8 },
+        "oeAdd": { "type": "string", "maxLength": 12 },
+        "oeDnp": { "type": "string", "maxLength": 12 },
+        "oeAltura": { "type": "string", "maxLength": 12 },
+        "dpTotal": { "type": "string", "maxLength": 16 },
+        "prisma": { "type": "string", "maxLength": 24 },
+        "medidaAro": { "type": "string", "maxLength": 24 },
+        "queixa": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "customerId", "customerName", "origin", "examDate", "lensType", "odEsf", "odCil", "oeEsf", "oeCil", "createdAt", "updatedAt"]
+    },
+    "ServiceOrder": {
+      "title": "ServiceOrder",
+      "description": "Ordem de Serviço (OS) óptica e rastreio de laboratório/montagem.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "prescriptionId": { "type": "string", "maxLength": 128 },
+        "prescriptionSummary": { "type": "string", "maxLength": 200 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 80 },
+        "assemblerName": { "type": "string", "maxLength": 80 },
+        "frameDescription": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "frameProductId": { "type": "string", "maxLength": 128 },
+        "lensDescription": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "treatments": { "type": "string", "maxLength": 120 },
+        "assemblyType": { "type": "string", "enum": ["montagem_propria", "lab_externo"] },
+        "labName": { "type": "string", "maxLength": 80 },
+        "labOrderCode": { "type": "string", "maxLength": 40 },
+        "dueDate": { "type": "string", "maxLength": 12 },
+        "status": { "type": "string", "enum": ["orcamento", "aprovado", "laboratorio", "lente_chegou", "montagem", "pronto", "entregue", "cancelado"] },
+        "totalAmount": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "paymentRecorded": { "type": "boolean" },
+        "paidSaleId": { "type": "string", "maxLength": 128 },
+        "stockDeducted": { "type": "boolean" },
+        "commissionRecorded": { "type": "boolean" },
+        "whatsappNotified": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "orderNumber", "storeId", "customerId", "customerName", "frameDescription", "lensDescription", "assemblyType", "status", "totalAmount", "depositAmount", "whatsappNotified", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Item de estoque, armação, solar, lente, acessório ou serviço.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "barcode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "brand": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "enum": ["armacao_grau", "solar", "lente_oftalmica", "lente_contato", "acessorio", "servico"] },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "costPrice": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "minStock": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 80 },
+        "imageKey": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sku", "barcode", "name", "category", "storeId", "costPrice", "salePrice", "stockQty", "minStock", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Venda registrada no PDV com forma de pagamento, comissão e situação fiscal.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "saleNumber": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "serviceOrderId": { "type": "string", "maxLength": 128 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 80 },
+        "commissionRate": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["pix", "dinheiro", "debito", "credito", "crediario", "convenio"] },
+        "installmentsCount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "fiscalStatus": { "type": "string", "enum": ["nao_solicitada", "pendente", "emitida"] },
+        "fiscalType": { "type": "string", "enum": ["nenhuma", "nfce", "nfe"] },
+        "fiscalNumber": { "type": "string", "maxLength": 40 },
+        "itemsSummary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pago", "crediario", "cancelado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "saleNumber", "storeId", "customerName", "commissionRate", "commissionAmount", "paymentMethod", "installmentsCount", "totalAmount", "discountAmount", "fiscalStatus", "fiscalType", "itemsSummary", "status", "createdAt", "updatedAt"]
+    },
+    "Installment": {
+      "title": "Installment",
+      "description": "Parcela de crediário próprio ou carnê.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "saleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "saleNumber": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "installmentNumber": { "type": "number" },
+        "totalInstallments": { "type": "number" },
+        "dueDate": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["aberto", "pago", "atrasado"] },
+        "paidDate": { "type": "string", "maxLength": 12 },
+        "lastNotifiedAt": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "saleId", "saleNumber", "customerName", "storeId", "installmentNumber", "totalInstallments", "dueDate", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "BillingRule": {
+      "title": "BillingRule",
+      "description": "Regra de cobrança automática programada para dias específicos ou relativos ao vencimento.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "triggerMode": { "type": "string", "enum": ["relative_due", "day_of_month", "specific_date"] },
+        "dayOffset": { "type": "number" },
+        "dayOfMonth": { "type": "number" },
+        "specificDate": { "type": "string", "maxLength": 12 },
+        "sendTime": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "channel": { "type": "string", "enum": ["whatsapp"] },
+        "targetScope": { "type": "string", "enum": ["all_open", "overdue_only", "upcoming_only"] },
+        "template": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "triggerMode", "dayOffset", "dayOfMonth", "sendTime", "channel", "targetScope", "template", "active", "createdAt", "updatedAt"]
+    },
+    "Promotion": {
+      "title": "Promotion",
+      "description": "Campanha promocional ou regra de desconto para uso no PDV.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "discountType": { "type": "string", "enum": ["percent", "fixed"] },
+        "discountValue": { "type": "number" },
+        "categoryScope": { "type": "string", "enum": ["all", "armacao_grau", "solar", "lente_oftalmica", "lente_contato", "acessorio", "servico"] },
+        "startDate": { "type": "string", "maxLength": 12 },
+        "endDate": { "type": "string", "maxLength": 12 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "discountType", "discountValue", "categoryScope", "active", "createdAt", "updatedAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Atendimento agendado ou fila de recepção óptica e exame de vista.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "serviceType": { "type": "string", "enum": ["exame_vista", "ajuste_conserto", "orcamento", "entrega", "lente_contato"] },
+        "date": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "time": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "status": { "type": "string", "enum": ["agendado", "aguardando", "em_atendimento", "concluido", "cancelado"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "customerName", "serviceType", "date", "time", "status", "createdAt", "updatedAt"]
+    },
+    "SalesGoal": {
+      "title": "SalesGoal",
+      "description": "Configuração da meta mensal da loja.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "monthKey": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "storeTarget": { "type": "number" },
+        "splitEqually": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "monthKey", "storeTarget", "splitEqually", "createdAt", "updatedAt"]
+    },
+    "StaffGoal": {
+      "title": "StaffGoal",
+      "description": "Participação e meta individual mensal de cada colaborador.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "monthKey": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "participating": { "type": "boolean" },
+        "targetAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "monthKey", "staffId", "staffName", "participating", "targetAmount", "createdAt", "updatedAt"]
+    },
+    "PostSaleFollowup": {
+      "title": "PostSaleFollowup",
+      "description": "Acompanhamento de pós-venda, adaptação de lentes e garantia.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "serviceOrderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 24 },
+        "reason": { "type": "string", "enum": ["adaptacao_lente", "entrega_recente", "ajuste_cortesia", "garantia"] },
+        "dueDate": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "status": { "type": "string", "enum": ["pendente", "contatado", "resolvido"] },
+        "rating": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "storeId", "customerName", "reason", "dueDate", "status", "rating", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Dados principais da ótica pertencente ao usuário autenticado."
+    },
+    "/shops/{shopId}/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/StoreUnit" },
+      "description": "Lojas e filiais da ótica."
+    },
+    "/shops/{shopId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Equipe da ótica (gerente, vendedor, caixa, montador, optometrista)."
+    },
+    "/shops/{shopId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Cadastro de clientes da ótica."
+    },
+    "/shops/{shopId}/prescriptions/{prescriptionId}": {
+      "schema": { "$ref": "#/entities/Prescription" },
+      "description": "Receitas oftalmológicas e exames optométricos."
+    },
+    "/shops/{shopId}/serviceOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/ServiceOrder" },
+      "description": "Ordens de Serviço (OS) com fluxo até entrega."
+    },
+    "/shops/{shopId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo e estoque de produtos e serviços."
+    },
+    "/shops/{shopId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Vendas registradas no PDV."
+    },
+    "/shops/{shopId}/installments/{installmentId}": {
+      "schema": { "$ref": "#/entities/Installment" },
+      "description": "Parcelas do crediário próprio / carnê."
+    },
+    "/shops/{shopId}/billingRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/BillingRule" },
+      "description": "Regras de mensagens programadas de cobrança em dias específicos."
+    },
+    "/shops/{shopId}/promotions/{promotionId}": {
+      "schema": { "$ref": "#/entities/Promotion" },
+      "description": "Campanhas promocionais e descontos integrados ao PDV."
+    },
+    "/shops/{shopId}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Atendimentos, exames de vista e fila de recepção."
+    },
+    "/shops/{shopId}/salesGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SalesGoal" },
+      "description": "Metas mensais configuradas por loja."
+    },
+    "/shops/{shopId}/staffGoals/{staffGoalId}": {
+      "schema": { "$ref": "#/entities/StaffGoal" },
+      "description": "Metas individuais dos funcionários participantes."
+    },
+    "/shops/{shopId}/postSales/{postSaleId}": {
+      "schema": { "$ref": "#/entities/PostSaleFollowup" },
+      "description": "Acompanhamento de pós-venda e adaptação."
+    },
+    "/shops/{shopId}/customerDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/CustomerDocument" },
+      "description": "Ficheiro de documentos e anexos cadastrais de cada cliente."
+    }
+  }
+}
